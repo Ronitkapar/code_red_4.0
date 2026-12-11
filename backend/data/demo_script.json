@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "note": "Demo caller presets + quick utterances (docs/DEMO_FLOW.md). Served by GET /api/admin/demo/script; the UI holds no demo data of its own.",
+  "profiles": [
+    {
+      "id": "new_ramesh",
+      "label": "New Caller: Ramesh",
+      "scene": 1,
+      "phone": "+919845099887",
+      "language": "hinglish",
+      "description": "Unregistered caller: Hinglish booking, quick registration, barge-in on the slot list.",
+      "utterances": [
+        {"text": "Hello, mujhe kal subah Dr. Sharma ke paas cardiology appointment chahiye.", "hint": "Ask for a slot"},
+        {"text": "Mera naam Ramesh Verma hai, umar 46, Star Health TPA.", "hint": "Register"},
+        {"text": "Actually 9:30 nahi, 11:30 ke baad koi slot hai?", "hint": "Barge-in while the agent lists slots", "barge_in": true},
+        {"text": "Haan, 11:30 book kar do.", "hint": "Confirm"}
+      ]
+    },
+    {
+      "id": "returning_anita",
+      "label": "Returning: Anita",
+      "scene": 2,
+      "phone": "+919845011223",
+      "language": "hinglish",
+      "description": "Returning patient: reschedule 10:00 to 16:00, fasting prep (KB-PREP-01), report status, waitlist backfill.",
+      "utterances": [
+        {"text": "Hi, mera kal 10 baje ka appointment shift karna hai 4 baje, aur lipid test ke liye fasting zaroori hai kya? Mera report ready hai?", "hint": "Reschedule + prep + report"},
+        {"text": "Mera token kya hai aur kitna wait hai?", "hint": "Queue status"}
+      ]
+    },
+    {
+      "id": "urgent_demo",
+      "label": "Urgent Demo",
+      "scene": 3,
+      "phone": "+919845077777",
+      "language": "hinglish",
+      "description": "Paraphrased red flag: the dual-gate engine escalates to a nurse with a CRITICAL handoff card.",
+      "utterances": [
+        {"text": "Doctor se jaldi baat karni hai, mere papa ke seene mein bahut bharipan hai aur paseena aa raha hai.", "hint": "Red flag (paraphrased)"}
+      ]
+    },
+    {
+      "id": "fault_suresh",
+      "label": "Returning: Suresh (OPD faults)",
+      "scene": 4,
+      "phone": "+919845022334",
+      "language": "hinglish",
+      "description": "Fault recovery: ask for a slot during the HMS timeout, then ask about Dr. Rao's OT delay.",
+      "utterances": [
+        {"text": "Dr. Sharma ke saath kal ka slot available hai?", "hint": "Slot check (try with HMS timeout on)"},
+        {"text": "Dr. Rao late hai kya? Mera appointment time pe hoga?", "hint": "Doctor delay"}
+      ]
+    }
+  ]
+}

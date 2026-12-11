@@ -1,0 +1,91 @@
+{
+  "hospital": "ArogyaCare — Bengaluru Multi-Specialty Demo Hospital",
+  "version": "2026-12-01",
+  "approved_by": "ArogyaCare Patient Services & Quality Office",
+  "entries": [
+    {
+      "doc_id": "KB-PREP-01",
+      "title": "Fasting Lipid Profile & Blood Glucose Preparation",
+      "category": "PREP",
+      "content": "Fasting Lipid Profile and Fasting Blood Glucose tests need 10–12 hours of fasting before sample collection. Plain water is allowed during the fasting period. Please avoid morning tea, coffee, milk, juice and breakfast until the sample is collected. Continue regular medicines unless your doctor has told you otherwise.",
+      "tags": ["lipid profile", "lipid", "cholesterol", "blood sugar", "glucose", "fasting", "khali pet", "pani", "water", "tea", "coffee", "chai"]
+    },
+    {
+      "doc_id": "KB-PREP-02",
+      "title": "Abdominal Ultrasound Preparation",
+      "category": "PREP",
+      "content": "Abdominal ultrasound needs 6 hours of fasting. Drink 4–5 glasses of water 1 hour before the scan and do not empty your bladder, so that it is full at the time of the scan.",
+      "tags": ["ultrasound", "usg", "sonography", "abdomen", "fasting", "full bladder", "water"]
+    },
+    {
+      "doc_id": "KB-PREP-03",
+      "title": "Cardiac Treadmill Test (TMT) Preparation",
+      "category": "PREP",
+      "content": "For the Cardiac Treadmill Test (TMT / stress test), have only a light meal at least 2 hours before the test. Wear comfortable walking shoes and loose clothing, and bring your previous ECG and cardiology reports.",
+      "tags": ["tmt", "treadmill", "stress test", "ecg", "cardiac", "heart test", "shoes"]
+    },
+    {
+      "doc_id": "KB-DOC-01",
+      "title": "Mandatory Documents for OPD Visit",
+      "category": "DOCUMENTS",
+      "content": "Please bring a Government photo ID (Aadhaar, PAN, Voter ID, Passport or Driving Licence). ABHA ID is optional but helps link your health records. Bring prior prescriptions and reports, and your TPA / insurance card if you plan to use cashless insurance.",
+      "tags": ["documents", "id proof", "aadhaar", "abha", "prescription", "reports", "insurance card", "tpa card", "kya lana hai"]
+    },
+    {
+      "doc_id": "KB-POL-01",
+      "title": "OPD Timings & Walk-In Policy",
+      "category": "POLICY",
+      "content": "OPD runs Monday to Saturday, 8:30 AM to 7:30 PM. Walk-in patients are seen after booked appointments, based on doctor availability. The Emergency department is open 24/7 at Ground Floor, Wing A.",
+      "tags": ["timings", "opd hours", "walk-in", "sunday", "open", "emergency", "24/7", "kab khulta hai"]
+    },
+    {
+      "doc_id": "KB-POL-02",
+      "title": "Rescheduling & Cancellation Policy",
+      "category": "POLICY",
+      "content": "Appointments can be rescheduled or cancelled free of charge up to 2 hours before the slot time. Freed slots are automatically offered to patients on the waitlist for that department.",
+      "tags": ["reschedule", "cancel", "cancellation", "shift", "change time", "waitlist", "refund"]
+    },
+    {
+      "doc_id": "KB-POL-03",
+      "title": "Lab Report Turnaround & Delivery",
+      "category": "POLICY",
+      "content": "Routine blood test reports are ready in 4–6 hours. Imaging reports are ready in 24 hours. Reports are delivered on WhatsApp and can also be collected from the Lab Desk on the Ground Floor.",
+      "tags": ["report", "lab report", "result", "turnaround", "ready", "collect", "whatsapp", "imaging", "blood test"]
+    },
+    {
+      "doc_id": "KB-POL-04",
+      "title": "Cashless TPA Pre-Authorization",
+      "category": "POLICY",
+      "content": "For planned procedures under cashless insurance, submit your policy / TPA card at least 24 hours in advance for pre-authorization. The TPA desk is in Room G-12, Ground Floor.",
+      "tags": ["tpa", "cashless", "insurance", "pre-authorization", "pre-auth", "claim", "star health", "hdfc ergo", "mediclaim"]
+    },
+    {
+      "doc_id": "KB-DIR-01",
+      "title": "Hospital Wayfinding — Departments",
+      "category": "DIRECTIONS",
+      "content": "Cardiology is on the 2nd Floor. General Medicine is on the 1st Floor. Orthopedics is on the 3rd Floor. Diagnostics and Pathology (Lab) are on the Ground Floor.",
+      "tags": ["directions", "floor", "where", "kahan", "cardiology", "general medicine", "orthopedics", "lab", "diagnostics", "pathology"]
+    },
+    {
+      "doc_id": "KB-DIR-02",
+      "title": "Pharmacy, Billing Counter & Parking",
+      "category": "DIRECTIONS",
+      "content": "The in-house pharmacy is on the Ground Floor near the main entrance and is open 24/7. The main billing counter is on the Ground Floor beside the TPA desk. Visitor parking is in Basement B1; two-wheeler parking is at the rear gate.",
+      "tags": ["pharmacy", "medical store", "billing counter", "payment", "parking", "basement", "where"]
+    },
+    {
+      "doc_id": "KB-POL-05",
+      "title": "Visitor & Attendant Policy",
+      "category": "POLICY",
+      "content": "One attendant may accompany each OPD patient. Ward visiting hours are 4:00 PM to 7:00 PM daily, with a maximum of two visitors at a time. Children under 12 are not permitted in wards.",
+      "tags": ["visitor", "attendant", "visiting hours", "ward", "children", "saath mein"]
+    },
+    {
+      "doc_id": "KB-SAFE-01",
+      "title": "Non-Diagnostic Operations Policy",
+      "category": "SAFETY",
+      "content": "The AI receptionist handles hospital operations only: appointments, directions, preparation instructions, documents, billing and report status. It cannot diagnose conditions, interpret lab values, or recommend medicines. All clinical questions are escalated to the triage nurse.",
+      "tags": ["diagnosis", "medicine", "dawai", "lab values", "interpret", "clinical", "nurse", "triage", "advice"]
+    }
+  ]
+}
