@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+body {
+  @apply bg-slate-100 text-slate-900 antialiased;
+}
+
+/* CRITICAL warm-handoff card: pulsing red glow until a nurse takes over. */
+@keyframes critical-flash {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0.55); }
+  50% { box-shadow: 0 0 0 8px rgb(220 38 38 / 0); background-color: rgb(254 226 226); }
+}
+.critical-flash { animation: critical-flash 1.2s ease-in-out infinite; }
+
+@keyframes backfill-flash {
+  0% { background-color: rgb(167 243 208); }
+  100% { background-color: rgb(236 253 245); }
+}
+.backfill-flash { animation: backfill-flash 2.4s ease-out 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  .critical-flash, .backfill-flash { animation: none; }
+}
