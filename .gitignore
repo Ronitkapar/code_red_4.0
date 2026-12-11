@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+next-env.d.ts
+
+# Local data & secrets
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env*.local
+
+# OS
+.DS_Store
+
+# Generated eval reports (python3 -m eval.runner)
+backend/data/eval_report*.json
