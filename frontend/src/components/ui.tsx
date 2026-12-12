@@ -1,37 +1,53 @@
-// Small presentational helpers shared by the panes.
+// Shared presentational primitives for the desktop console.
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-const STATE_STYLE: Record<string, string> = {
-  NEW: "bg-slate-100 text-slate-700 ring-slate-300",
-  INTAKE: "bg-sky-50 text-sky-800 ring-sky-300",
-  BOOKED: "bg-emerald-50 text-emerald-800 ring-emerald-300",
-  PRE_VISIT: "bg-teal-50 text-teal-800 ring-teal-300",
-  IN_HOSPITAL: "bg-indigo-50 text-indigo-800 ring-indigo-300",
-  FOLLOW_UP: "bg-amber-50 text-amber-800 ring-amber-300",
-  ESCALATED: "bg-red-50 text-red-800 ring-red-400",
+const STATE_LABEL: Record<string, string> = {
+  NEW: "New",
+  INTAKE: "Intake",
+  BOOKED: "Booked",
+  PRE_VISIT: "Pre-visit",
+  IN_HOSPITAL: "In clinic",
+  FOLLOW_UP: "Follow-up",
+  ESCALATED: "Escalated",
 };
 
-export function StateBadge({ state, size = "sm" }: { state: string | null | undefined; size?: "xs" | "sm" }) {
-  const s = state ?? "—";
+const STATE_STYLE: Record<string, string> = {
+  NEW: "bg-[#EEF3F0] text-[#4B615A] ring-[#DDE6E1]",
+  INTAKE: "bg-sky-50 text-sky-800 ring-sky-200",
+  BOOKED: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  PRE_VISIT: "bg-teal-50 text-teal-800 ring-teal-200",
+  IN_HOSPITAL: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  FOLLOW_UP: "bg-amber-50 text-amber-800 ring-amber-200",
+  ESCALATED: "bg-red-50 text-red-700 ring-red-300",
+};
+
+export function StateBadge({ state }: { state: string | null | undefined; size?: "xs" | "sm" }) {
+  const s = state ?? "";
+  const label = STATE_LABEL[s] ?? (s || "Pending");
   return (
     <span
       className={cx(
-        "inline-flex items-center rounded-full font-semibold tracking-wide ring-1 ring-inset",
-        size === "xs" ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-xs",
-        STATE_STYLE[s] ?? "bg-slate-100 text-slate-600 ring-slate-300",
+        "inline-flex items-center rounded-full px-2.5 py-1 text-sm font-semibold whitespace-nowrap ring-1 ring-inset",
+        STATE_STYLE[s] ?? "bg-[#EEF3F0] text-[#4B615A] ring-[#DDE6E1]",
       )}
     >
-      {s}
+      {label}
     </span>
   );
 }
 
 export function Pill({ children, tone = "slate", title }: { children: React.ReactNode; tone?: Tone; title?: string }) {
   return (
-    <span title={title} className={cx("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", TONES[tone])}>
+    <span
+      title={title}
+      className={cx(
+        "inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-sm font-medium whitespace-nowrap ring-1 ring-inset",
+        TONES[tone],
+      )}
+    >
       {children}
     </span>
   );
@@ -39,7 +55,7 @@ export function Pill({ children, tone = "slate", title }: { children: React.Reac
 
 type Tone = "slate" | "teal" | "red" | "amber" | "green" | "sky" | "violet";
 const TONES: Record<Tone, string> = {
-  slate: "bg-slate-50 text-slate-700 ring-slate-200",
+  slate: "bg-[#EEF3F0] text-[#4B615A] ring-[#DDE6E1]",
   teal: "bg-teal-50 text-teal-800 ring-teal-200",
   red: "bg-red-50 text-red-700 ring-red-200",
   amber: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -62,11 +78,16 @@ export function PaneShell({
   className?: string;
 }) {
   return (
-    <section className={cx("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm", className)}>
-      <header className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+    <section
+      className={cx(
+        "flex min-h-0 flex-col overflow-hidden rounded-2xl border border-[#DDE6E1] bg-white shadow-sm",
+        className,
+      )}
+    >
+      <header className="flex items-center justify-between gap-3 border-b border-[#DDE6E1] px-5 py-4">
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold text-slate-900">{title}</h2>
-          {subtitle && <div className="truncate text-xs text-slate-500">{subtitle}</div>}
+          <h2 className="truncate text-base font-semibold text-[#0D1F1B]">{title}</h2>
+          {subtitle && <div className="truncate text-sm text-[#4B615A]">{subtitle}</div>}
         </div>
         {right}
       </header>
@@ -88,7 +109,7 @@ export function Toggle({
   label: string;
   tone?: "teal" | "red" | "amber";
 }) {
-  const on = { teal: "bg-teal-600", red: "bg-red-600", amber: "bg-amber-500" }[tone];
+  const on = { teal: "bg-[#0F766E]", red: "bg-red-600", amber: "bg-amber-600" }[tone];
   return (
     <button
       type="button"
@@ -98,15 +119,24 @@ export function Toggle({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:opacity-50",
-        checked ? on : "bg-slate-300",
+        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50",
+        checked ? on : "bg-[#CBD7D1]",
       )}
     >
-      <span className={cx("inline-block h-5 w-5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-5" : "translate-x-0.5")} />
+      <span
+        className={cx(
+          "inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          checked ? "translate-x-5" : "translate-x-0.5",
+        )}
+      />
     </button>
   );
 }
 
 export function EmptyNote({ children }: { children: React.ReactNode }) {
-  return <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">{children}</p>;
+  return (
+    <p className="rounded-xl border border-dashed border-[#CBD7D1] bg-[#F7F9F8] px-4 py-8 text-center text-sm text-[#4B615A]">
+      {children}
+    </p>
+  );
 }

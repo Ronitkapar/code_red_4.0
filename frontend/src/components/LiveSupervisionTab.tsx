@@ -3,68 +3,134 @@
 import { useEffect, useMemo, useState } from "react";
 import { getJSON } from "@/lib/api";
 import type { Escalation, SessionPublic, SessionResponse } from "@/lib/types";
-import { type SessionView, fmtMs, fmtTime, useWorkspace } from "@/lib/workspace";
+import { type SessionView, fmtTime, useWorkspace } from "@/lib/workspace";
 import { HandoffCard } from "./HandoffCard";
 import { EmptyNote, Pill, StateBadge, cx } from "./ui";
+
+const JOURNEY: { key: string; label: string }[] = [
+  { key: "NEW", label: "New" },
+  { key: "INTAKE", label: "Intake" },
+  { key: "BOOKED", label: "Booked" },
+  { key: "PRE_VISIT", label: "Pre-visit" },
+  { key: "IN_HOSPITAL", label: "In clinic" },
+  { key: "FOLLOW_UP", label: "Follow-up" },
+];
+
+const TOOL_LABELS: Record<string, string> = {
+  check_slot_availability: "Check doctor slots",
+  book_appointment: "Book appointment",
+  reschedule_appointment: "Reschedule appointment",
+  cancel_appointment: "Cancel appointment",
+  register_patient: "Register patient",
+  get_patient_status: "Check queue & reports",
+  search_hospital_kb: "Verify hospital policy",
+  escalate_to_human: "Escalate to nurse",
+};
+
+function humanizeTool(name: string): string {
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  const s = name.replaceAll("_", " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : name;
+}
+
+function humanizeKey(key: string): string {
+  const s = key.replaceAll("_", " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : key;
+}
+
+function formatEntityValue(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return v.map(formatEntityValue).filter(Boolean).join(", ");
+  if (typeof v === "object") {
+    return Object.entries(v as Record<string, unknown>)
+      .filter(([, val]) => val !== null && val !== undefined && val !== "")
+      .map(([k, val]) => `${humanizeKey(k)}: ${formatEntityValue(val)}`)
+      .join(" · ");
+  }
+  return String(v);
+}
 
 export function LiveSupervisionTab() {
   const ws = useWorkspace();
 
-  // Handoff cards: persisted escalations (OPD snapshot) merged with live alerts.
   const escalations = useMemo(() => {
     const byId = new Map<string, Escalation>();
     for (const e of ws.opd?.escalations ?? []) byId.set(e.id, e);
     for (const e of Object.values(ws.feed.escalationAlerts)) if (!byId.has(e.id)) byId.set(e.id, e);
-    return [...byId.values()].sort((a, b) => (a.status === "OPEN" ? 0 : 1) - (b.status === "OPEN" ? 0 : 1) || b.created_at.localeCompare(a.created_at));
+    return [...byId.values()].sort(
+      (a, b) =>
+        (a.status === "OPEN" ? 0 : 1) - (b.status === "OPEN" ? 0 : 1) || b.created_at.localeCompare(a.created_at),
+    );
   }, [ws.opd, ws.feed.escalationAlerts]);
+
   const openCount = escalations.filter((e) => e.status === "OPEN").length;
 
-  const sessionMeta = useMemo(() => new Map((ws.opd?.sessions ?? []).map((s) => [s.session_id, s])), [ws.opd]);
+  const sessionMeta = useMemo(
+    () => new Map((ws.opd?.sessions ?? []).map((s) => [s.session_id, s])),
+    [ws.opd],
+  );
   const labelFor = (sid: string) => {
     const m = sessionMeta.get(sid);
-    return m ? `${m.patient_name ?? "Unregistered"} · ${m.phone_masked ?? "—"}` : null;
+    return m ? `${m.patient_name ?? "Unregistered caller"}, ${m.phone_masked ?? "masked"}` : null;
   };
 
-  const calls = useMemo(() => Object.values(ws.feed.sessions).sort((a, b) => b.lastSeq - a.lastSeq), [ws.feed.sessions]);
-  const selectedId = ws.focusSessionId && ws.feed.sessions[ws.focusSessionId] ? ws.focusSessionId : calls[0]?.sessionId ?? null;
+  const calls = useMemo(
+    () => Object.values(ws.feed.sessions).sort((a, b) => b.lastSeq - a.lastSeq),
+    [ws.feed.sessions],
+  );
+  const selectedId =
+    ws.focusSessionId && ws.feed.sessions[ws.focusSessionId] ? ws.focusSessionId : (calls[0]?.sessionId ?? null);
   const selected = selectedId ? ws.feed.sessions[selectedId] : null;
 
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-5 p-5">
       {escalations.length > 0 && (
-        <section aria-label="Warm handoffs" className="space-y-2">
-          {openCount > 0 && <p className="text-xs font-semibold text-red-700">{openCount} open escalation{openCount > 1 ? "s" : ""} — a human must respond</p>}
+        <section aria-label="Warm handoffs" className="space-y-3">
+          {openCount > 0 && (
+            <p className="text-sm font-semibold text-red-700">
+              {openCount} open escalation{openCount > 1 ? "s" : ""} requiring nurse takeover
+            </p>
+          )}
           {escalations.slice(0, 3).map((e) => (
-            <HandoffCard key={e.id} esc={e} label={labelFor(e.session_id)?.split(" · ")[0] ?? null} />
+            <HandoffCard key={e.id} esc={e} label={labelFor(e.session_id)?.split(", ")[0] ?? null} />
           ))}
         </section>
       )}
 
-      <section aria-label="Active calls">
-        <h3 className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Active conversations</h3>
+      <section aria-label="Active conversations">
+        <h3 className="mb-2.5 text-sm font-semibold text-[#0D1F1B]">Active conversations</h3>
         {calls.length === 0 ? (
-          <EmptyNote>No live conversations yet. Start a call in the Voice Caller pane.</EmptyNote>
+          <EmptyNote>No live conversations yet. Start a call in the Voice Desk on the left.</EmptyNote>
         ) : (
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
-            {calls.map((c) => (
-              <button
-                key={c.sessionId}
-                type="button"
-                onClick={() => ws.setFocusSessionId(c.sessionId)}
-                className={cx(
-                  "min-w-[150px] shrink-0 rounded-lg border px-2 py-1.5 text-left",
-                  c.sessionId === selectedId ? "border-teal-400 bg-teal-50" : "border-slate-200 bg-white hover:bg-slate-50",
-                )}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-xs font-medium text-slate-800">{labelFor(c.sessionId)?.split(" · ")[0] ?? "Caller"}</span>
-                  <StateBadge state={c.state ?? sessionMeta.get(c.sessionId)?.journey_state} size="xs" />
-                </div>
-                <div className="truncate text-[10px] text-slate-500">
-                  {sessionMeta.get(c.sessionId)?.phone_masked ?? c.sessionId} · {fmtTime(c.lastTs)}
-                </div>
-              </button>
-            ))}
+          <div className="console-scroll flex gap-2.5 overflow-x-auto pb-1">
+            {calls.map((c) => {
+              const meta = sessionMeta.get(c.sessionId);
+              const active = c.sessionId === selectedId;
+              return (
+                <button
+                  key={c.sessionId}
+                  type="button"
+                  onClick={() => ws.setFocusSessionId(c.sessionId)}
+                  className={cx(
+                    "min-w-[200px] shrink-0 cursor-pointer rounded-xl border px-4 py-3 text-left transition-colors duration-200",
+                    active
+                      ? "border-[#0F766E] bg-teal-50/70"
+                      : "border-[#DDE6E1] bg-white hover:bg-[#F7F9F8]",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-semibold text-[#0D1F1B]">
+                      {meta?.patient_name ?? "Caller"}
+                    </span>
+                    <StateBadge state={c.state ?? meta?.journey_state} />
+                  </div>
+                  <div className="mt-1 truncate text-sm text-[#4B615A] tabular-nums">
+                    {meta?.phone_masked ?? "In progress"} · {fmtTime(c.lastTs)}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
@@ -74,12 +140,9 @@ export function LiveSupervisionTab() {
   );
 }
 
-const JOURNEY = ["NEW", "INTAKE", "BOOKED", "PRE_VISIT", "IN_HOSPITAL", "FOLLOW_UP"];
-
 function SessionDetail({ view, label }: { view: SessionView; label: string | null }) {
   const [session, setSession] = useState<SessionPublic | null>(null);
 
-  // Entities live in the journey row; re-read it whenever this session gets a new event.
   useEffect(() => {
     let cancelled = false;
     const t = setTimeout(() => {
@@ -98,87 +161,97 @@ function SessionDetail({ view, label }: { view: SessionView; label: string | nul
   const entities = Object.entries(session?.extracted_entities ?? {}).filter(([k]) => !k.startsWith("_"));
 
   return (
-    <section className="space-y-3" aria-label="Selected conversation">
-      <div className="rounded-xl border border-slate-200 p-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-slate-900">{label ?? "Caller"}</p>
-            <p className="truncate font-mono text-[10px] text-slate-400">{view.sessionId}</p>
-          </div>
+    <section className="space-y-4" aria-label="Selected conversation">
+      <div className="rounded-2xl border border-[#DDE6E1] bg-white p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="truncate text-base font-semibold text-[#0D1F1B]">{label ?? "Active caller"}</p>
           <StateBadge state={state} />
         </div>
-        <div className="flex flex-wrap items-center gap-1" aria-label="Patient journey">
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Patient journey">
           {JOURNEY.map((s, i) => (
-            <span key={s} className="flex items-center gap-1">
-              <span className={cx("rounded px-1.5 py-0.5 text-[10px] font-semibold", s === state ? "bg-teal-600 text-white" : reached.has(s) ? "bg-teal-100 text-teal-800" : "bg-slate-100 text-slate-400")}>
-                {s}
+            <span key={s.key} className="flex items-center gap-1.5">
+              <span
+                className={cx(
+                  "rounded-lg px-2.5 py-1 text-sm font-medium",
+                  s.key === state
+                    ? "bg-[#0F766E] font-semibold text-white"
+                    : reached.has(s.key)
+                      ? "bg-teal-50 font-semibold text-[#0F766E]"
+                      : "bg-[#EEF3F0] text-[#6D827B]",
+                )}
+              >
+                {s.label}
               </span>
-              {i < JOURNEY.length - 1 && <span className="text-[10px] text-slate-300">→</span>}
+              {i < JOURNEY.length - 1 && <span className="text-sm text-[#CBD7D1]">→</span>}
             </span>
           ))}
-          {state === "ESCALATED" && <span className="ml-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">ESCALATED</span>}
+          {state === "ESCALATED" && (
+            <span className="ml-1 rounded-lg bg-red-600 px-2.5 py-1 text-sm font-semibold text-white">
+              Escalated
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="grid gap-3 2xl:grid-cols-2">
-        <div className="rounded-xl border border-slate-200">
-          <h4 className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Live transcript (PII-masked)</h4>
-          <div className="max-h-72 space-y-1.5 overflow-y-auto p-3">
-            {view.transcript.length === 0 && <EmptyNote>Waiting for the first turn…</EmptyNote>}
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[1.25fr_0.75fr]">
+        <div className="min-w-0 rounded-2xl border border-[#DDE6E1] bg-white">
+          <h4 className="border-b border-[#DDE6E1] px-4 py-3 text-sm font-semibold text-[#0D1F1B]">
+            Conversation transcript
+          </h4>
+          <div className="console-scroll max-h-72 space-y-3 overflow-y-auto p-4">
+            {view.transcript.length === 0 && <EmptyNote>Waiting for the first turn...</EmptyNote>}
             {view.transcript.map((t) => (
-              <div key={t.key} className="text-xs">
-                <span className={cx("mr-1 font-semibold", t.role === "USER" ? "text-sky-700" : "text-teal-700")}>{t.role === "USER" ? "Caller" : "Agent"}</span>
-                <span className="text-[10px] text-slate-400">{t.channel}</span>
-                {t.status === "INTERRUPTED" && <Pill tone="amber">interrupted −{t.droppedChars ?? 0} chars</Pill>}
-                {t.status === "SPEAKING" && <Pill tone="teal">speaking…</Pill>}
-                {t.safety && t.safety.action !== "ALLOW" && (
-                  <Pill tone="red" title={t.safety.reason ?? ""}>
-                    {t.safety.gate_triggered} {t.safety.urgency !== "NONE" ? t.safety.urgency : t.safety.action}
-                  </Pill>
-                )}
-                {t.sttConfidence !== null && t.sttConfidence !== undefined && t.role === "USER" && t.sttConfidence < 1 && (
-                  <span className="ml-1 text-[10px] text-slate-400">conf {t.sttConfidence.toFixed(2)}</span>
-                )}
-                <p className="text-slate-800">{t.text}</p>
+              <div key={t.key} className="text-sm leading-relaxed">
+                <div className="mb-0.5 flex flex-wrap items-center gap-2">
+                  <span className={cx("font-semibold", t.role === "USER" ? "text-[#0369A1]" : "text-[#0F766E]")}>
+                    {t.role === "USER" ? "Caller" : "Receptionist"}
+                  </span>
+                  {t.status === "INTERRUPTED" && <Pill tone="amber">Interrupted</Pill>}
+                  {t.status === "SPEAKING" && <Pill tone="teal">Speaking</Pill>}
+                  {t.safety && t.safety.action !== "ALLOW" && (
+                    <Pill tone="red" title={t.safety.reason ?? ""}>
+                      {t.safety.action === "ESCALATE" ? "Escalated" : "Boundary applied"}
+                    </Pill>
+                  )}
+                </div>
+                <p className="text-[#0D1F1B]">{t.text}</p>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200">
-          <h4 className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Extracted entities</h4>
-          <dl className="max-h-72 space-y-1 overflow-y-auto p-3 text-xs">
-            {entities.length === 0 && <EmptyNote>Nothing extracted yet.</EmptyNote>}
+        <div className="min-w-0 rounded-2xl border border-[#DDE6E1] bg-white">
+          <h4 className="border-b border-[#DDE6E1] px-4 py-3 text-sm font-semibold text-[#0D1F1B]">
+            Captured details
+          </h4>
+          <dl className="console-scroll max-h-72 space-y-2.5 overflow-y-auto p-4 text-sm">
+            {entities.length === 0 && <EmptyNote>No details captured yet.</EmptyNote>}
             {entities.map(([k, v]) => (
-              <div key={k} className="grid grid-cols-[110px_1fr] gap-2">
-                <dt className="truncate font-medium text-slate-500">{k}</dt>
-                <dd className="font-mono text-[11px] break-words text-slate-800">{typeof v === "string" ? v : JSON.stringify(v)}</dd>
+              <div key={k} className="grid grid-cols-[155px_1fr] gap-3 border-b border-[#EEF3F0] pb-2 last:border-b-0 last:pb-0">
+                <dt className="font-medium text-[#4B615A]">{humanizeKey(k)}</dt>
+                <dd className="min-w-0 break-words font-semibold text-[#0D1F1B]">{formatEntityValue(v)}</dd>
               </div>
             ))}
           </dl>
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200">
-        <h4 className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-          <span>Tool-call trace</span>
-          {view.latency && (
-            <span className="font-mono normal-case">
-              gate1 {fmtMs(view.latency.gate1_ms)} · llm+tools {fmtMs(view.latency.llm_tool_ms)} · e2e {fmtMs(view.latency.total_e2e_ms ?? view.latency.total_ms)}
-            </span>
-          )}
+      <div className="rounded-2xl border border-[#DDE6E1] bg-white">
+        <h4 className="border-b border-[#DDE6E1] px-4 py-3 text-sm font-semibold text-[#0D1F1B]">
+          Hospital system actions
         </h4>
-        <div className="max-h-80 space-y-1.5 overflow-y-auto p-3">
-          {view.toolCalls.length === 0 && <EmptyNote>No HMS tool calls yet.</EmptyNote>}
+        <div className="console-scroll max-h-72 space-y-2 overflow-y-auto p-4">
+          {view.toolCalls.length === 0 && <EmptyNote>No hospital schedule actions yet.</EmptyNote>}
           {[...view.toolCalls].reverse().map((c) => (
-            <details key={c.key} className="rounded-lg bg-slate-50 px-2 py-1 text-xs">
-              <summary className="flex cursor-pointer items-center gap-2">
-                <span className="font-mono font-semibold text-slate-800">{c.tool}</span>
-                <Pill tone={c.status === "OK" ? "green" : c.status === "FAILED" ? "red" : "amber"}>{c.status}</Pill>
-                {c.attempts && c.attempts > 1 && <span className="text-[10px] text-slate-500">{c.attempts} attempts</span>}
-                <span className="ml-auto font-mono text-[10px] text-slate-500">{fmtMs(c.latency_ms)}</span>
+            <details key={c.key} className="rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3.5 py-2.5 text-sm">
+              <summary className="flex cursor-pointer items-center gap-3">
+                <span className="font-semibold text-[#0D1F1B]">{humanizeTool(c.tool)}</span>
+                <Pill tone={c.status === "OK" ? "green" : c.status === "FAILED" ? "red" : "amber"}>
+                  {c.status === "OK" ? "Completed" : c.status === "FAILED" ? "Failed" : "Retrying"}
+                </Pill>
+                <span className="ml-auto text-sm text-[#4B615A] tabular-nums">{fmtTime(c.ts)}</span>
               </summary>
-              <pre className="mt-1 max-h-60 overflow-auto rounded bg-slate-900 p-2 text-[10px] leading-snug text-emerald-200">
+              <pre className="mt-2.5 max-h-56 overflow-auto rounded-xl bg-[#0B2922] p-3 text-sm leading-snug text-emerald-100">
                 {JSON.stringify({ args: c.args, result: c.result, error: c.error ?? undefined }, null, 2)}
               </pre>
             </details>

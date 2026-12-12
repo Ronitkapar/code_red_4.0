@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { API_BASE, errorText, postJSON } from "@/lib/api";
-import { fmtMs, percentile, useWorkspace } from "@/lib/workspace";
+import Link from "next/link";
+import { useState } from "react";
+import { errorText, postJSON } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
 import { cx } from "./ui";
 
 export function TopBar() {
@@ -10,91 +11,103 @@ export function TopBar() {
   const [resetting, setResetting] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const stats = useMemo(() => {
-    const voice = ws.feed.latency.filter((l) => typeof l.total_e2e_ms === "number");
-    const e2e = voice.map((l) => l.total_e2e_ms as number);
-    const gate1 = ws.feed.latency.map((l) => l.gate1_ms).filter((v): v is number => typeof v === "number");
-    return { p50: percentile(e2e, 50), gate1: percentile(gate1, 50), n: e2e.length };
-  }, [ws.feed.latency]);
-
   const reset = async () => {
     setResetting(true);
     setNote(null);
     try {
-      const r = await postJSON<{ status: string; elapsed_ms: number; counts: Record<string, number> }>("/api/admin/seed/reset");
-      setNote({ ok: true, text: `Demo data reset in ${Math.round(r.elapsed_ms)} ms · ${r.counts.patients} patients` });
+      await postJSON<{ status: string; elapsed_ms: number; counts: Record<string, number> }>("/api/admin/seed/reset");
+      setNote({ ok: true, text: "Demo data reset" });
     } catch (e) {
       setNote({ ok: false, text: errorText(e) });
     } finally {
       setResetting(false);
-      setTimeout(() => setNote(null), 5000);
+      setTimeout(() => setNote(null), 4000);
     }
   };
 
-  const live = ws.feedStatus === "open";
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-4 py-2.5">
-      <div className="flex items-center gap-2">
-        <div className="grid h-8 w-8 place-items-center rounded-lg bg-teal-600 text-sm font-bold text-white" aria-hidden>
-          A
-        </div>
-        <div className="leading-tight">
-          <h1 className="text-base font-semibold text-slate-900">ArogyaDesk AI</h1>
-          <p className="text-[11px] text-slate-500">Voice-first hospital receptionist · operations only, never medical advice</p>
-        </div>
+    <header className="flex min-h-16 flex-wrap items-center gap-4 border-b border-[#DDE6E1] bg-white px-5 py-2.5">
+      <div className="flex items-center gap-4">
+        <Link href="/" className="flex items-center gap-2.5 whitespace-nowrap">
+          <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" className="h-8 w-8 shrink-0">
+            <rect width="32" height="32" rx="9" fill="#0B2922" />
+            <path
+              d="M8.5 16.5H11.5L13.5 11.5L16.2 21L18.8 14L20.6 16.5H23.5"
+              stroke="#FFFFFF"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="font-display text-xl font-bold tracking-tight text-[#0D1F1B]">ArogyaDesk</span>
+        </Link>
+        <Link
+          href="/"
+          className="text-sm font-medium text-[#4B615A] transition-colors duration-200 hover:text-[#0D1F1B]"
+        >
+          Overview
+        </Link>
       </div>
 
-      <nav aria-label="Demo caller" className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
-        {ws.script?.profiles.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => ws.setActiveProfileId(p.id)}
-            title={`${p.description} (${p.phone_masked})`}
-            className={cx(
-              "rounded-lg px-2.5 py-1 text-xs font-medium transition",
-              ws.activeProfileId === p.id ? "bg-white text-teal-800 shadow-sm ring-1 ring-teal-200" : "text-slate-600 hover:bg-white/70",
-            )}
-          >
-            <span className="mr-1 text-[10px] text-slate-400">S{p.scene}</span>
-            {p.label}
-          </button>
-        )) ?? <span className="px-2 py-1 text-xs text-slate-500">{ws.scriptError ? "Waiting for backend…" : "Loading callers…"}</span>}
+      <nav
+        aria-label="Caller profile"
+        className="flex flex-1 items-center gap-1 overflow-x-auto rounded-xl bg-[#EEF3F0] p-1 lg:flex-initial"
+      >
+        {ws.script?.profiles.map((p) => {
+          const active = ws.activeProfileId === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => ws.setActiveProfileId(p.id)}
+              title={`${p.description} (${p.phone_masked})`}
+              className={cx(
+                "cursor-pointer rounded-lg px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                active
+                  ? "bg-white text-[#0D1F1B] shadow-sm ring-1 ring-[#DDE6E1]"
+                  : "text-[#4B615A] hover:bg-white/60 hover:text-[#0D1F1B]",
+              )}
+            >
+              {p.label}
+            </button>
+          );
+        }) ?? (
+          <span className="px-3 py-2 text-sm text-[#4B615A]">
+            {ws.scriptError ? "Waiting for backend..." : "Loading callers..."}
+          </span>
+        )}
       </nav>
 
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-        <div
-          className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
-          title={`Median over ${stats.n} voice turns in this feed. Gate 1 = deterministic red-flag circuit breaker.`}
-        >
-          <span className="text-slate-500">p50 e2e</span>
-          <span className={cx("font-mono font-semibold", stats.p50 !== null && stats.p50 < 1000 ? "text-emerald-700" : "text-slate-800")}>
-            {fmtMs(stats.p50)}
+      <div className="ml-auto flex items-center gap-3">
+        {ws.feedStatus !== "open" && (
+          <span
+            className={cx(
+              "text-sm font-medium",
+              ws.feedStatus === "connecting" ? "text-amber-700" : "text-red-700",
+            )}
+          >
+            {ws.feedStatus === "connecting" ? "Connecting..." : "Backend offline"}
           </span>
-          <span className="text-slate-300">|</span>
-          <span className="text-slate-500">Gate 1</span>
-          <span className="font-mono font-semibold text-slate-800">{fmtMs(stats.gate1)}</span>
-        </div>
+        )}
 
-        <span className="flex items-center gap-1.5 text-xs text-slate-500" title={`Backend ${API_BASE}`}>
-          <span className={cx("h-2 w-2 rounded-full", live ? "bg-emerald-500" : ws.feedStatus === "connecting" ? "bg-amber-400" : "bg-red-500")} />
-          {live ? "Live feed" : ws.feedStatus === "connecting" ? "Connecting…" : "Backend offline"}
-        </span>
+        {note && (
+          <span
+            role="status"
+            className={cx("text-sm font-medium", note.ok ? "text-emerald-700" : "text-red-600")}
+          >
+            {note.text}
+          </span>
+        )}
 
         <button
           type="button"
           onClick={reset}
           disabled={resetting}
-          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+          className="h-10 cursor-pointer rounded-xl bg-[#0B2922] px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#143F35] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {resetting ? "Resetting…" : "Reset Demo Data"}
+          {resetting ? "Resetting..." : "Reset Demo"}
         </button>
       </div>
-      {note && (
-        <p role="status" className={cx("w-full text-right text-xs", note.ok ? "text-emerald-700" : "text-red-600")}>
-          {note.text}
-        </p>
-      )}
     </header>
   );
 }

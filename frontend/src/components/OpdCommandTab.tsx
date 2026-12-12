@@ -6,7 +6,7 @@ import type { LabReportRow } from "@/lib/types";
 import { fmtTime, useWorkspace } from "@/lib/workspace";
 import { EmptyNote, Pill, StateBadge, Toggle, cx } from "./ui";
 
-const OT_DELAY_MINS = 30; // demo control: the size of the simulated OT overrun
+const OT_DELAY_MINS = 30;
 
 interface Affected {
   patient_id: string;
@@ -59,126 +59,176 @@ export function OpdCommandTab() {
     return [...m.entries()];
   }, [opd]);
 
-  if (!opd) return <div className="p-3"><EmptyNote>{ws.opdError ? `Backend unavailable: ${ws.opdError}` : "Loading OPD snapshot…"}</EmptyNote></div>;
+  if (!opd) {
+    return (
+      <div className="p-5">
+        <EmptyNote>{ws.opdError ? `Backend unavailable: ${ws.opdError}` : "Loading outpatient operations..."}</EmptyNote>
+      </div>
+    );
+  }
 
   const hms = opd.faults.hms_timeout;
   return (
-    <div className="space-y-3 p-3">
-      {error && <p className="rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+    <div className="space-y-5 p-5">
+      {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
 
-      <section className={cx("rounded-xl border p-3", hms ? "border-red-300 bg-red-50" : "border-slate-200")}>
-        <div className="flex items-center justify-between gap-3">
+      <section className={cx("rounded-2xl border p-4", hms ? "border-red-300 bg-red-50" : "border-[#DDE6E1] bg-white")}>
+        <div className="flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Simulate HMS Timeout</h3>
-            <p className="text-xs text-slate-500">Every HMS tool returns 503. The agent must refuse honestly and offer a human — never guess a slot.</p>
+            <h3 className="text-base font-semibold text-[#0D1F1B]">Simulate HMS timeout</h3>
+            <p className="mt-0.5 text-sm text-[#4B615A]">
+              When enabled, schedule lookups return unavailable so the receptionist offers a human handoff instead of guessing slots.
+            </p>
           </div>
           <Toggle checked={hms} onChange={setTimeoutFault} disabled={busy === "hms"} label="Simulate HMS timeout" tone="red" />
         </div>
-        {hms && <p className="mt-2 text-xs font-semibold text-red-700">Fault active — TOOL_FAILURE events will appear in the trace.</p>}
+        {hms && (
+          <p className="mt-2.5 text-sm font-semibold text-red-700">
+            Timeout simulation active. Schedule requests will fall back to human verification.
+          </p>
+        )}
       </section>
 
-      <section className="rounded-xl border border-slate-200">
-        <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-semibold text-slate-900">Doctors · {OT_DELAY_MINS}-min OT delay</h3>
-        <ul className="divide-y divide-slate-100">
+      <section className="overflow-hidden rounded-2xl border border-[#DDE6E1] bg-white">
+        <h3 className="border-b border-[#DDE6E1] px-5 py-3.5 text-base font-semibold text-[#0D1F1B]">
+          Doctor schedule and {OT_DELAY_MINS}-minute OT delay
+        </h3>
+        <ul className="divide-y divide-[#EEF3F0]">
           {opd.doctors.map((d) => {
             const delayed = d.delay_mins > 0;
             return (
-              <li key={d.id} className={cx("flex items-center gap-3 px-3 py-2", delayed && "bg-amber-50")}>
+              <li key={d.id} className={cx("flex items-center gap-4 px-5 py-3.5", delayed && "bg-amber-50")}>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-slate-900">{d.name}</p>
-                  <p className="truncate text-[11px] text-slate-500">{d.department} · {d.room_no}</p>
+                  <p className="truncate text-sm font-semibold text-[#0D1F1B]">{d.name}</p>
+                  <p className="truncate text-sm text-[#4B615A]">
+                    {d.department}, {d.room_no}
+                  </p>
                 </div>
-                <Pill tone={delayed ? "amber" : "green"}>{delayed ? `+${d.delay_mins} min` : "On time"}</Pill>
-                <Toggle checked={delayed} onChange={(on) => setDelay(d.id, d.name, on)} disabled={busy === `delay:${d.id}`} label={`${OT_DELAY_MINS}-minute delay for ${d.name}`} tone="amber" />
+                <Pill tone={delayed ? "amber" : "green"}>{delayed ? `+${d.delay_mins} min delay` : "On time"}</Pill>
+                <Toggle
+                  checked={delayed}
+                  onChange={(on) => setDelay(d.id, d.name, on)}
+                  disabled={busy === `delay:${d.id}`}
+                  label={`${OT_DELAY_MINS}-minute delay for ${d.name}`}
+                  tone="amber"
+                />
               </li>
             );
           })}
         </ul>
         {affected && (
-          <div className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs">
-            <p className="font-semibold text-amber-900">
-              {affected.rows.length ? `WhatsApp delay alert + alternate-doctor option sent to ${affected.rows.length} patient(s) of ${affected.doctor}:` : `No booked patients affected for ${affected.doctor}.`}
+          <div className="border-t border-amber-200 bg-amber-50 px-5 py-3.5 text-sm">
+            <p className="font-semibold text-amber-950">
+              {affected.rows.length
+                ? `WhatsApp delay alert and alternate doctor option sent to ${affected.rows.length} patient(s) of ${affected.doctor}:`
+                : `No booked patients affected for ${affected.doctor}.`}
             </p>
-            <ul className="mt-1 space-y-0.5 text-amber-900">
-              {affected.rows.map((a) => (
-                <li key={a.patient_id}>
-                  {a.patient_name}: {fmtTime(a.slot_time)} → expected {fmtTime(a.expected_start)}
-                </li>
-              ))}
-            </ul>
+            {affected.rows.length > 0 && (
+              <ul className="mt-1.5 space-y-1 text-amber-900 tabular-nums">
+                {affected.rows.map((a) => (
+                  <li key={a.patient_id}>
+                    {a.patient_name}: {fmtTime(a.slot_time)} updated to {fmtTime(a.expected_start)}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </section>
 
-      <section className="rounded-xl border border-slate-200">
-        <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-semibold text-slate-900">Waitlist Backfill Feed</h3>
-        <div className="space-y-2 p-3">
+      <section className="overflow-hidden rounded-2xl border border-[#DDE6E1] bg-white">
+        <h3 className="border-b border-[#DDE6E1] px-5 py-3.5 text-base font-semibold text-[#0D1F1B]">
+          Waitlist backfill queue
+        </h3>
+        <div className="space-y-3 p-5">
           {ws.feed.backfills.map((b, i) => {
-            const name = opd.patients.find((p) => p.id === b.patient_id)?.name ?? b.patient_id;
+            const name = opd.patients.find((p) => p.id === b.patient_id)?.name ?? "Patient";
             return (
-              <div key={b.key} className={cx("rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs", i === 0 && "backfill-flash")}>
-                <p className="font-semibold text-emerald-900">⚡ Backfill triggered · {name} offered the freed slot</p>
-                <p className="mt-0.5 whitespace-pre-line text-emerald-900/80">{b.body}</p>
-                <p className="mt-0.5 text-[10px] text-emerald-700">{fmtTime(b.ts)} · from session {b.triggered_by_session}</p>
+              <div
+                key={b.key}
+                className={cx(
+                  "rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm",
+                  i === 0 && "backfill-flash",
+                )}
+              >
+                <p className="font-semibold text-emerald-950">
+                  Backfill triggered: {name} offered the newly freed slot
+                </p>
+                <p className="mt-1 whitespace-pre-line text-emerald-900">{b.body}</p>
+                <p className="mt-1 text-sm text-emerald-800 tabular-nums">{fmtTime(b.ts)}</p>
               </div>
             );
           })}
           {opd.waitlist.length === 0 ? (
             <EmptyNote>Waitlist is empty.</EmptyNote>
           ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="text-[10px] tracking-wide text-slate-500 uppercase">
-                <tr>
-                  <th className="py-1">#</th>
-                  <th>Patient</th>
-                  <th>Wants</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {opd.waitlist.map((w) => (
-                  <tr key={w.id}>
-                    <td className="py-1.5 text-slate-500">{w.priority}</td>
-                    <td className="font-medium text-slate-800">{w.patient_name}</td>
-                    <td className="text-slate-600">{w.department} {w.preferred_window}</td>
-                    <td>
-                      <Pill tone={w.status === "OFFERED" ? "green" : w.status === "BOOKED" ? "teal" : "slate"}>
-                        {w.status}
-                        {w.offered_slot_time ? ` · ${fmtTime(w.offered_slot_time)}` : ""}
-                      </Pill>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#DDE6E1] text-sm font-semibold text-[#4B615A]">
+                  <tr>
+                    <th className="py-2 pr-3">Priority</th>
+                    <th className="py-2 pr-3">Patient</th>
+                    <th className="py-2 pr-3">Requested window</th>
+                    <th className="py-2">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#EEF3F0]">
+                  {opd.waitlist.map((w) => (
+                    <tr key={w.id}>
+                      <td className="py-3 pr-3 text-[#4B615A] tabular-nums">{w.priority}</td>
+                      <td className="py-3 pr-3 font-semibold text-[#0D1F1B]">{w.patient_name}</td>
+                      <td className="py-3 pr-3 text-[#4B615A]">
+                        {w.department}, {w.preferred_window}
+                      </td>
+                      <td className="py-3">
+                        <Pill tone={w.status === "OFFERED" ? "green" : w.status === "BOOKED" ? "teal" : "slate"}>
+                          {w.status}
+                          {w.offered_slot_time ? ` · ${fmtTime(w.offered_slot_time)}` : ""}
+                        </Pill>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </section>
 
-      <section className="rounded-xl border border-slate-200">
-        <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-semibold text-slate-900">Unclaimed Lab Reports · revenue leakage</h3>
-        <ul className="divide-y divide-slate-100">
-          {reportsByPatient.length === 0 && <li className="p-3"><EmptyNote>No unclaimed ready reports.</EmptyNote></li>}
+      <section className="overflow-hidden rounded-2xl border border-[#DDE6E1] bg-white">
+        <h3 className="border-b border-[#DDE6E1] px-5 py-3.5 text-base font-semibold text-[#0D1F1B]">
+          Unclaimed lab reports
+        </h3>
+        <ul className="divide-y divide-[#EEF3F0]">
+          {reportsByPatient.length === 0 && (
+            <li className="p-5">
+              <EmptyNote>No unclaimed ready lab reports.</EmptyNote>
+            </li>
+          )}
           {reportsByPatient.map(([pid, rows]) => {
             const sent = rows.map((r) => r.follow_up_sent_at).filter(Boolean).sort().pop();
             const session = opd.sessions.find((s) => s.patient_id === pid);
             return (
-              <li key={pid} className="flex items-center gap-3 px-3 py-2">
+              <li key={pid} className="flex flex-wrap items-center gap-4 px-5 py-3.5">
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-slate-900">
-                    {rows[0].patient_name}
-                    {session && <StateBadge state={session.journey_state} size="xs" />}
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-[#0D1F1B]">{rows[0].patient_name}</span>
+                    {session && <StateBadge state={session.journey_state} />}
+                  </div>
+                  <p className="mt-0.5 text-sm text-[#4B615A]">
+                    {rows.map((r) => r.test_name).join(", ")} · Ready since {rows[0].ready_at?.slice(0, 10)}
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    {rows.map((r) => r.test_name).join(", ")} · ready since {rows[0].ready_at?.slice(0, 10)}
-                  </p>
-                  {sent && <p className="text-[11px] text-emerald-700">✓ AI follow-up sent on WhatsApp at {fmtTime(sent)}</p>}
+                  {sent && (
+                    <p className="mt-1 text-sm font-medium text-emerald-700 tabular-nums">
+                      Follow-up reminder sent on WhatsApp at {fmtTime(sent)}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => followUp(pid)}
                   disabled={busy === `fu:${pid}`}
-                  className="shrink-0 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-500 disabled:opacity-50"
+                  className="h-10 shrink-0 cursor-pointer rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sent ? "Resend Follow-Up" : "Trigger AI Follow-Up"}
                 </button>

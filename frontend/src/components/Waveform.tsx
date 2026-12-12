@@ -4,12 +4,22 @@ import { useEffect, useRef } from "react";
 
 /**
  * Live waveform. With a mic stream it draws the real signal (AnalyserNode); while the agent speaks it draws
- * a synthetic speech envelope (speechSynthesis audio can't be tapped); otherwise a calm idle line.
+ * a synthetic speech envelope; otherwise a calm idle line.
  */
-export function Waveform({ stream, agentSpeaking, active }: { stream: MediaStream | null; agentSpeaking: boolean; active: boolean }) {
+export function Waveform({
+  stream,
+  agentSpeaking,
+  callerSpeaking = false,
+  active,
+}: {
+  stream: MediaStream | null;
+  agentSpeaking: boolean;
+  callerSpeaking?: boolean;
+  active: boolean;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const propsRef = useRef({ agentSpeaking, active });
-  propsRef.current = { agentSpeaking, active };
+  const propsRef = useRef({ agentSpeaking, callerSpeaking, active });
+  propsRef.current = { agentSpeaking, callerSpeaking, active };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -44,10 +54,9 @@ export function Waveform({ stream, agentSpeaking, active }: { stream: MediaStrea
       ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx2d.clearRect(0, 0, w, h);
       const mid = h / 2;
-      const { agentSpeaking: speaking, active: live } = propsRef.current;
+      const { agentSpeaking: speaking, callerSpeaking: callerTalking, active: live } = propsRef.current;
       t += 1;
 
-      // mic level bars (real signal)
       let micLevel = 0;
       if (analyser && buf) {
         analyser.getByteTimeDomainData(buf);
@@ -59,7 +68,7 @@ export function Waveform({ stream, agentSpeaking, active }: { stream: MediaStrea
       const bw = w / bars;
       for (let i = 0; i < bars; i++) {
         let amp: number;
-        if (speaking) {
+        if (speaking || callerTalking) {
           const env = 0.45 + 0.35 * Math.sin(t / 9 + i / 3) * Math.sin(t / 23 + i / 7);
           amp = Math.abs(env) * (0.6 + 0.4 * Math.sin(i * 1.7 + t / 4));
         } else if (analyser && buf) {
@@ -69,8 +78,8 @@ export function Waveform({ stream, agentSpeaking, active }: { stream: MediaStrea
           amp = live ? 0.06 + 0.04 * Math.sin(t / 15 + i / 2) : 0.03;
         }
         const bh = Math.max(2, amp * (h - 8));
-        ctx2d.fillStyle = speaking ? "#0d9488" : analyser ? "#0284c7" : "#cbd5e1";
-        ctx2d.globalAlpha = speaking || analyser ? 0.85 : 0.7;
+        ctx2d.fillStyle = speaking ? "#0F766E" : callerTalking ? "#0B2922" : analyser ? "#0369A1" : "#CBD7D1";
+        ctx2d.globalAlpha = speaking || callerTalking || analyser ? 0.85 : 0.7;
         ctx2d.fillRect(i * bw + 1, mid - bh / 2, Math.max(1, bw - 2), bh);
       }
       ctx2d.globalAlpha = 1;
@@ -84,5 +93,12 @@ export function Waveform({ stream, agentSpeaking, active }: { stream: MediaStrea
     };
   }, [stream]);
 
-  return <canvas ref={canvasRef} className="h-16 w-full rounded-lg bg-slate-50" aria-label="Live audio waveform" role="img" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      className="h-10 w-full rounded-xl bg-[#EEF3F0]"
+      aria-label="Live audio waveform"
+      role="img"
+    />
+  );
 }

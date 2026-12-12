@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getJSON } from "@/lib/api";
 import { MicRecognizer, bcp47, primeVoices, speechRecognitionSupported } from "@/lib/speech";
-import type { AgentReplyFrame, Citation, LatencyMetric, SafetyBrief, SessionResponse, VoiceFrame } from "@/lib/types";
+import type { AgentReplyFrame, Citation, SafetyBrief, SessionResponse, VoiceFrame } from "@/lib/types";
 import { type CallStatus, VoiceCallClient } from "@/lib/voiceClient";
-import { fmtMs, useWorkspace } from "@/lib/workspace";
+import { useWorkspace } from "@/lib/workspace";
 import { Waveform } from "./Waveform";
 import { EmptyNote, PaneShell, Pill, StateBadge, Toggle, cx } from "./ui";
 
@@ -16,10 +16,9 @@ interface Turn {
   turnId?: string;
   source?: string;
   bargeIn?: boolean;
-  committed?: string | null; // AGENT after barge-in: what was actually spoken & saved
+  committed?: string | null;
   method?: string;
   journeyState?: string;
-  engine?: string;
   safety?: SafetyBrief | null;
   citations?: Citation[];
   escalated?: boolean;
@@ -28,18 +27,43 @@ interface Turn {
 let keySeq = 0;
 const nextKey = () => `k${++keySeq}`;
 
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-4 w-4 shrink-0">
+      <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h1.148a1.5 1.5 0 0 1 1.465 1.175l.716 3.223a1.5 1.5 0 0 1-1.052 1.767l-.933.267c-.41.117-.643.555-.48.95a11.542 11.542 0 0 0 6.254 6.254c.395.163.833-.07.95-.48l.267-.933a1.5 1.5 0 0 1 1.767-1.052l3.223.716A1.5 1.5 0 0 1 18 15.352V16.5a1.5 1.5 0 0 1-1.5 1.5H15c-1.149 0-2.263-.15-3.326-.43A13.022 13.022 0 0 1 2.43 8.326 13.019 13.019 0 0 1 2 5V3.5Z" />
+    </svg>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-4 w-4 shrink-0">
+      <path d="M7 4a3 3 0 0 1 6 0v6a3 3 0 1 1-6 0V4Z" />
+      <path d="M5.5 9.643a.75.75 0 0 0-1.5 0V10c0 3.06 2.29 5.585 5.25 5.954V17.5h-1.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-1.5v-1.546A6.001 6.001 0 0 0 16 10v-.357a.75.75 0 0 0-1.5 0V10a4.5 4.5 0 0 1-9 0v-.357Z" />
+    </svg>
+  );
+}
+
+function VolumeIcon({ className = "h-4 w-4 shrink-0" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M10.75 3.22a.75.75 0 0 0-1.28-.53L5.69 6.47H3.25A1.75 1.75 0 0 0 1.5 8.22v3.56c0 .966.784 1.75 1.75 1.75h2.44l3.78 3.78a.75.75 0 0 0 1.28-.53V3.22ZM14.03 5.47a.75.75 0 0 1 1.06 0 6.25 6.25 0 0 1 0 9.06.75.75 0 1 1-1.06-1.06 4.75 4.75 0 0 0 0-6.94.75.75 0 0 1 0-1.06Z" />
+    </svg>
+  );
+}
+
 export function VoiceCallerPane() {
   const ws = useWorkspace();
-  const profile = useMemo(() => ws.script?.profiles.find((p) => p.id === ws.activeProfileId) ?? null, [ws.script, ws.activeProfileId]);
+  const profile = useMemo(
+    () => ws.script?.profiles.find((p) => p.id === ws.activeProfileId) ?? null,
+    [ws.script, ws.activeProfileId],
+  );
 
   const [status, setStatus] = useState<CallStatus>("idle");
   const [statusDetail, setStatusDetail] = useState<string | null>(null);
   const [speakingTurn, setSpeakingTurn] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [latency, setLatency] = useState<LatencyMetric | null>(null);
-  const [providers, setProviders] = useState<{ stt: string; tts: string } | null>(null);
   const [caller, setCaller] = useState<string | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
   const [journeyState, setJourneyState] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
@@ -50,10 +74,14 @@ export function VoiceCallerPane() {
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const [takenOver, setTakenOver] = useState<string | null>(null);
   const [micSupported, setMicSupported] = useState(false);
+  const [showPhrases, setShowPhrases] = useState(true);
+  const [callerVoice, setCallerVoice] = useState(true);
+  const [playingClip, setPlayingClip] = useState<{ index: number; text: string; bargeIn: boolean } | null>(null);
 
   const clientRef = useRef<VoiceCallClient | null>(null);
   const micRef = useRef<MicRecognizer | null>(null);
-  const pendingUtterance = useRef<string | null>(null);
+  const callerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingClipRef = useRef<{ text: string; index: number; playAudio: boolean } | null>(null);
   const callEscalations = useRef<Set<string>>(new Set());
   const sessionRef = useRef<string | null>(null);
   const patientKnown = useRef(false);
@@ -71,7 +99,6 @@ export function VoiceCallerPane() {
 
   const live = status === "live";
 
-  // ------------------------------------------------------------------ patient lookup -> WhatsApp pane
   const syncPatient = useCallback(
     (sid: string) => {
       getJSON<SessionResponse>(`/api/sessions/${encodeURIComponent(sid)}`, { turns: 1 })
@@ -88,49 +115,53 @@ export function VoiceCallerPane() {
     [ws],
   );
 
-  // ------------------------------------------------------------------ frames
   handlersRef.current.onFrame = (f: VoiceFrame) => {
     switch (f.type) {
-      case "ready":
-        setProviders(f.providers);
-        break;
       case "started":
         setCaller(f.caller);
-        if (pendingUtterance.current) {
-          const text = pendingUtterance.current;
-          pendingUtterance.current = null;
-          setTimeout(() => say(text, 1, 0, "demo"), 0);
+        if (pendingClipRef.current) {
+          const pending = pendingClipRef.current;
+          pendingClipRef.current = null;
+          setTimeout(() => {
+            if (pending.playAudio) playClipAndSendRef.current(pending.text, pending.index);
+            else sayRef.current(pending.text, 1, 0, "demo");
+          }, 0);
         }
         break;
       case "session":
         sessionRef.current = f.session_id;
-        setSessionId(f.session_id);
         ws.setVoiceSessionId(f.session_id);
         ws.setFocusSessionId(f.session_id);
-        if (f.resumed) addSystem(`Recognised returning caller — resumed journey ${f.session_id} (last channel: ${f.previous_channel ?? "—"})`);
+        if (f.resumed) {
+          addSystem("Recognized returning caller and resumed prior conversation context.");
+        }
         syncPatient(f.session_id);
         break;
       case "agent_reply":
         onAgentReply(f);
         break;
       case "barge_in_ack":
-        if (f.turn_id)
-          setTurns((ts) => ts.map((t) => (t.role === "AGENT" && t.turnId === f.turn_id ? { ...t, committed: f.committed_text ?? "", method: f.method } : t)));
-        break;
-      case "latency":
-        setLatency(f);
+        if (f.turn_id) {
+          setTurns((ts) =>
+            ts.map((t) =>
+              t.role === "AGENT" && t.turnId === f.turn_id
+                ? { ...t, committed: f.committed_text ?? "", method: f.method }
+                : t,
+            ),
+          );
+        }
         break;
       case "stt_unavailable":
-        setNotice("Server speech-to-text unavailable — using browser speech recognition / typed input.");
+        setNotice("Server speech recognition unavailable. Using browser microphone or typed input.");
         break;
       case "provider_fallback":
-        setNotice(`${f.component.toUpperCase()} provider ${f.from} unavailable → ${f.to} fallback (call continues).`);
+        setNotice("Switched to fallback voice engine so the call can continue.");
         break;
       case "error":
         setNotice(`${f.code}: ${f.message}`);
         break;
       case "call_ended":
-        addSystem("Call ended — the agent's last reply was committed up to what was heard.");
+        addSystem("Call ended.");
         break;
     }
   };
@@ -143,15 +174,58 @@ export function VoiceCallerPane() {
     setTurns((ts) => [
       ...ts,
       {
-        key: nextKey(), role: "AGENT", text: f.text, turnId: f.turn_id, journeyState: f.journey_state, engine: f.engine,
-        safety: f.safety, citations: f.citations, escalated: !!f.escalation,
+        key: nextKey(),
+        role: "AGENT",
+        text: f.text,
+        turnId: f.turn_id,
+        journeyState: f.journey_state,
+        safety: f.safety,
+        citations: f.citations,
+        escalated: !!f.escalation,
       },
     ]);
     const sid = sessionRef.current;
     if (sid && (!patientKnown.current || f.whatsapp_events.length)) syncPatient(sid);
   };
 
-  // ------------------------------------------------------------------ client lifecycle
+  const stopCallerAudio = useCallback(() => {
+    const audio = callerAudioRef.current;
+    callerAudioRef.current = null;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.src = "";
+    }
+    setPlayingClip(null);
+  }, []);
+
+  const stopMic = useCallback(() => {
+    micRef.current?.stop();
+    setInterim("");
+    setMicStream((s) => {
+      s?.getTracks().forEach((t) => t.stop());
+      return null;
+    });
+  }, []);
+
+  const resetCallState = useCallback(
+    (clearPending = true) => {
+      stopCallerAudio();
+      if (clearPending) pendingClipRef.current = null;
+      setTurns([]);
+      setJourneyState(null);
+      setCaller(null);
+      setNotice(null);
+      setTakenOver(null);
+      setSpeakingTurn(null);
+      sessionRef.current = null;
+      patientKnown.current = false;
+      callEscalations.current = new Set();
+    },
+    [stopCallerAudio],
+  );
+
   useEffect(() => {
     const client = new VoiceCallClient({
       onFrame: (f) => handlersRef.current.onFrame(f),
@@ -171,7 +245,6 @@ export function VoiceCallerPane() {
       onFinal: (text, conf, stt) => {
         setInterim("");
         const c = clientRef.current;
-        // Without headphones the mic hears our own TTS: ignore results while speaking unless auto barge-in is on.
         if (c?.speakingTurn && !autoBargeRef.current) return;
         sayRef.current(text, conf, stt, "mic");
       },
@@ -179,66 +252,46 @@ export function VoiceCallerPane() {
       onStateChange: (on) => setListening(on),
     });
     return () => {
+      stopCallerAudio();
       micRef.current?.stop();
       client.close();
     };
-  }, []);
+  }, [stopCallerAudio]);
 
   useEffect(() => {
     if (clientRef.current) clientRef.current.muted = muted;
   }, [muted]);
 
-  const stopMic = useCallback(() => {
-    micRef.current?.stop();
-    setInterim("");
-    setMicStream((s) => {
-      s?.getTracks().forEach((t) => t.stop());
-      return null;
-    });
-  }, []);
-
-  const resetCallState = () => {
-    setTurns([]);
-    setLatency(null);
-    setSessionId(null);
-    setJourneyState(null);
-    setCaller(null);
-    setNotice(null);
-    setTakenOver(null);
-    setSpeakingTurn(null);
-    sessionRef.current = null;
-    patientKnown.current = false;
-    callEscalations.current = new Set();
-  };
-
-  const startCall = useCallback(() => {
-    if (!profile || !clientRef.current) return;
-    resetCallState();
-    ws.setWaPatientId(null);
-    const sid = `call_${profile.id}_${Date.now().toString(36)}`;
-    sessionRef.current = sid;
-    setSessionId(sid);
-    clientRef.current.muted = muted;
-    clientRef.current.connect(sid, profile.phone, profile.language);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, muted, ws]);
+  const startCall = useCallback(
+    (clearPending = true) => {
+      if (!profile || !clientRef.current) return;
+      resetCallState(clearPending);
+      ws.setWaPatientId(null);
+      const sid = `call_${profile.id}_${Date.now().toString(36)}`;
+      sessionRef.current = sid;
+      clientRef.current.muted = muted;
+      clientRef.current.connect(sid, profile.phone, profile.language);
+    },
+    [profile, muted, ws, resetCallState],
+  );
 
   const endCall = useCallback(() => {
+    stopCallerAudio();
+    pendingClipRef.current = null;
     clientRef.current?.end();
     stopMic();
-  }, [stopMic]);
+  }, [stopCallerAudio, stopMic]);
 
-  // ------------------------------------------------------------------ speaking
-  const say = (text: string, confidence = 1, sttMs = 0, source = "typed") => {
+  const say = (text: string, confidence = 1, sttMs = 0, source = "typed", explicitBargeIn?: boolean) => {
     const c = clientRef.current;
     const clean = text.trim();
     if (!c || !clean || takenOver) return;
     if (!c.isOpen) {
-      pendingUtterance.current = clean;
-      if (status !== "connecting") startCall();
+      pendingClipRef.current = { text: clean, index: -1, playAudio: false };
+      if (status !== "connecting") startCall(false);
       return;
     }
-    const wasSpeaking = !!c.speakingTurn;
+    const wasSpeaking = explicitBargeIn ?? !!c.speakingTurn;
     if (c.sendTranscript(clean, confidence, sttMs)) {
       setTurns((ts) => [...ts, { key: nextKey(), role: "USER", text: clean, source, bargeIn: wasSpeaking }]);
     }
@@ -246,165 +299,316 @@ export function VoiceCallerPane() {
   const sayRef = useRef(say);
   sayRef.current = say;
 
+  const playClipAndSend = (text: string, index: number) => {
+    const c = clientRef.current;
+    const clean = text.trim();
+    if (!c || !clean || takenOver || !profile) return;
+
+    if (!callerVoice || muted || index < 0) {
+      stopCallerAudio();
+      say(clean, 1, 0, "demo");
+      return;
+    }
+
+    if (playingClip && playingClip.index === index) {
+      const barge = playingClip.bargeIn;
+      stopCallerAudio();
+      say(clean, 1, 0, "demo", barge);
+      return;
+    }
+
+    if (!c.isOpen) {
+      pendingClipRef.current = { text: clean, index, playAudio: true };
+      if (status !== "connecting") startCall(false);
+      return;
+    }
+
+    stopCallerAudio();
+    const wasSpeaking = !!c.speakingTurn;
+    if (wasSpeaking) c.interrupt();
+
+    const clipUrl = `/audio/demo/${encodeURIComponent(profile.id)}-${index}.mp3`;
+    const audio = new Audio(clipUrl);
+    callerAudioRef.current = audio;
+    setPlayingClip({ index, text: clean, bargeIn: wasSpeaking });
+
+    const commitClip = () => {
+      if (callerAudioRef.current !== audio) return;
+      stopCallerAudio();
+      sayRef.current(clean, 1, 0, "demo", wasSpeaking);
+    };
+
+    audio.onended = commitClip;
+    audio.onerror = commitClip;
+    audio.play().catch(commitClip);
+  };
+  const playClipAndSendRef = useRef(playClipAndSend);
+  playClipAndSendRef.current = playClipAndSend;
+
   const toggleMic = async () => {
     if (listening) return stopMic();
     if (!profile) return;
     micRef.current?.start(bcp47(profile.language));
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
       setMicStream(stream);
     } catch {
-      setNotice("Microphone permission denied — use the demo utterance buttons or type instead.");
+      setNotice("Microphone permission denied. Use the sample phrases or type below.");
     }
   };
 
-  // ------------------------------------------------------------------ external events
-  // Switching caller profile ends the current call.
   useEffect(() => {
     clientRef.current?.close();
     stopMic();
     resetCallState();
     setStatus("idle");
-  }, [ws.activeProfileId, stopMic]);
+  }, [ws.activeProfileId, stopMic, resetCallState]);
 
-  // Demo reset clears the call.
   useEffect(() => {
     if (ws.feed.resetEpoch === 0) return;
     clientRef.current?.close();
     stopMic();
     resetCallState();
     setStatus("idle");
-  }, [ws.feed.resetEpoch, stopMic]);
+  }, [ws.feed.resetEpoch, stopMic, resetCallState]);
 
-  // Nurse took over this call's escalation -> AI leaves the call, context is already on the handoff card.
   useEffect(() => {
     if (takenOver) return;
     const all = [...Object.values(ws.feed.escalationAlerts), ...(ws.opd?.escalations ?? [])];
     const hit = all.find((e) => callEscalations.current.has(e.id) && e.status === "TAKEN_OVER");
     if (hit) {
       setTakenOver(hit.id);
-      addSystem("A nurse has taken over this call with the full handoff summary — the AI has left the line.");
+      stopCallerAudio();
+      addSystem("A nurse has taken over this call with the full handoff summary.");
       clientRef.current?.end();
       stopMic();
     }
-  }, [ws.feed.escalationAlerts, ws.opd, takenOver, stopMic]);
+  }, [ws.feed.escalationAlerts, ws.opd, takenOver, stopCallerAudio, stopMic]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [turns]);
 
-  // ------------------------------------------------------------------ render
-  const statusPill = {
-    idle: <Pill>Idle</Pill>,
-    connecting: <Pill tone="amber">Connecting…</Pill>,
-    live: <Pill tone="green">● Live</Pill>,
-    ended: <Pill>Ended</Pill>,
-    error: <Pill tone="red">Error</Pill>,
-  }[status];
+  const statusPill =
+    status === "connecting" ? (
+      <Pill tone="amber">Connecting...</Pill>
+    ) : status === "live" ? (
+      <Pill tone="green">Live call</Pill>
+    ) : status === "ended" ? (
+      <Pill>Ended</Pill>
+    ) : status === "error" ? (
+      <Pill tone="red">Error</Pill>
+    ) : null;
 
   return (
     <PaneShell
-      title="Voice Caller"
-      subtitle={profile ? `${profile.label} · ${caller ?? profile.phone_masked}` : "Choose a caller in the top bar"}
+      title="Voice Desk"
+      subtitle={profile ? `${profile.label}, ${caller ?? profile.phone_masked}` : "Select a caller above"}
       right={
-        <div className="flex items-center gap-1.5">
-          {journeyState && <StateBadge state={journeyState} size="xs" />}
+        <div className="flex items-center gap-2">
+          {journeyState && <StateBadge state={journeyState} />}
           {statusPill}
         </div>
       }
     >
-      <div className="space-y-3 border-b border-slate-100 p-4">
-        {profile && <p className="text-xs text-slate-500">{profile.description}</p>}
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Call controls */}
+      <div className="space-y-2.5 border-b border-[#DDE6E1] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {live || status === "connecting" ? (
-            <button type="button" onClick={endCall} className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500">
+            <button
+              type="button"
+              onClick={endCall}
+              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-red-700"
+            >
+              <PhoneIcon />
               End Call
             </button>
           ) : (
             <button
               type="button"
-              onClick={startCall}
+              onClick={() => startCall(true)}
               disabled={!profile}
-              className="rounded-lg bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50"
+              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-50"
             >
+              <PhoneIcon />
               Start Call
             </button>
           )}
+
           <button
             type="button"
             onClick={toggleMic}
             disabled={!live || !micSupported}
-            title={micSupported ? "Web Speech recognition (Chrome / Edge)" : "Web Speech recognition is not supported in this browser"}
+            title={
+              micSupported
+                ? "Browser speech recognition (Chrome or Edge)"
+                : "Speech recognition is not supported in this browser"
+            }
             className={cx(
-              "rounded-lg px-3 py-1.5 text-sm font-medium ring-1 ring-inset disabled:opacity-50",
-              listening ? "bg-sky-600 text-white ring-sky-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
+              "inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-semibold ring-1 ring-inset transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50",
+              listening
+                ? "bg-[#0369A1] text-white ring-[#0369A1]"
+                : "bg-white text-[#0D1F1B] ring-[#CBD7D1] hover:bg-[#EEF3F0]",
             )}
           >
-            {listening ? "● Mic on" : "Mic"}
+            <MicIcon />
+            {listening ? "Mic active" : "Mic"}
           </button>
+
           <button
             type="button"
             onClick={() => clientRef.current?.interrupt()}
             disabled={!speakingTurn}
-            className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400"
+            className="inline-flex h-11 cursor-pointer items-center rounded-xl bg-amber-600 px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-[#EEF3F0] disabled:text-[#82978F]"
           >
-            Interrupt / Barge-In
+            Interrupt
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-          <label className="flex items-center gap-2">
-            <Toggle checked={muted} onChange={setMuted} label="Silent playback" />
-            Silent playback
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#4B615A]">
+          <label
+            className="flex cursor-pointer items-center gap-2.5"
+            title="Play pre-recorded caller audio clips before sending sample phrases"
+          >
+            <Toggle checked={callerVoice} onChange={setCallerVoice} label="Caller voice clips" />
+            <span>Pre-recorded caller voice</span>
           </label>
-          <label className="flex items-center gap-2" title="Speech on the mic interrupts the agent. Use headphones, or the mic will hear the agent's own voice.">
-            <Toggle checked={autoBarge} onChange={setAutoBarge} label="Auto barge-in" tone="amber" />
-            Auto barge-in (headphones)
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <Toggle checked={muted} onChange={setMuted} label="Mute playback" />
+            <span>Mute playback</span>
           </label>
-          {providers && (
-            <span className="text-slate-400">
-              STT {providers.stt} · TTS {providers.tts}
-            </span>
-          )}
+          <label
+            className="flex cursor-pointer items-center gap-2.5"
+            title="Speech on the microphone interrupts the receptionist automatically. Best used with headphones."
+          >
+            <Toggle checked={autoBarge} onChange={setAutoBarge} label="Auto interrupt" tone="amber" />
+            <span>Auto interrupt (headphones)</span>
+          </label>
         </div>
-        <Waveform stream={micStream} agentSpeaking={!!speakingTurn} active={live} />
-        <p className="min-h-4 text-xs italic text-sky-700" aria-live="polite">
-          {speakingTurn ? "Agent speaking… interrupt any time." : interim ? `“${interim}”` : listening ? "Listening…" : ""}
-        </p>
-        {statusDetail && <p className="text-xs text-red-600">{statusDetail}</p>}
+
+        <Waveform
+          stream={micStream}
+          agentSpeaking={!!speakingTurn}
+          callerSpeaking={!!playingClip}
+          active={live}
+        />
+
+        {(playingClip || speakingTurn || interim || listening) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium" aria-live="polite">
+            <span className={playingClip ? "text-[#0B2922]" : "text-[#0369A1]"}>
+              {playingClip
+                ? "Playing pre-recorded caller voice..."
+                : speakingTurn
+                  ? "Receptionist speaking, interrupt at any time."
+                  : interim
+                    ? `"${interim}"`
+                    : "Listening..."}
+            </span>
+            {playingClip && (
+              <button
+                type="button"
+                onClick={() => {
+                  const p = playingClip;
+                  stopCallerAudio();
+                  say(p.text, 1, 0, "demo", p.bargeIn);
+                }}
+                className="cursor-pointer rounded-lg border border-[#CBD7D1] bg-white px-2.5 py-1 text-sm font-semibold text-[#0B2922] transition-colors duration-200 hover:bg-[#EEF3F0]"
+              >
+                Skip & send now
+              </button>
+            )}
+          </div>
+        )}
+
+        {statusDetail && <p className="text-sm font-medium text-red-600">{statusDetail}</p>}
+
         {notice && (
-          <p className="flex items-start justify-between gap-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
             <span>{notice}</span>
-            <button type="button" className="text-amber-600" onClick={() => setNotice(null)} aria-label="Dismiss">
-              ×
+            <button
+              type="button"
+              className="cursor-pointer font-semibold text-amber-700 hover:text-amber-900"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notice"
+            >
+              Dismiss
             </button>
-          </p>
+          </div>
         )}
       </div>
 
+      {/* Live conversation transcript */}
+      <div ref={scrollRef} className="console-scroll min-h-20 flex-1 space-y-2.5 overflow-y-auto px-5 py-3">
+        {turns.length === 0 ? (
+          <EmptyNote>Start a call, use your microphone, or click a sample phrase below to begin.</EmptyNote>
+        ) : (
+          turns.map((t) => <TurnRow key={t.key} t={t} speaking={t.turnId !== undefined && t.turnId === speakingTurn} />)
+        )}
+      </div>
+
+      {/* Sample phrases + text composer */}
       {profile && (
-        <div className="border-b border-slate-100 px-4 py-3">
-          <p className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Quick Hinglish utterances (noisy hall backup)</p>
-          <div className="flex flex-col gap-1.5">
-            {profile.utterances.map((u) => (
-              <button
-                key={u.text}
-                type="button"
-                disabled={!!takenOver}
-                onClick={() => say(u.text, 1, 0, "demo")}
-                className={cx(
-                  "rounded-lg border px-2.5 py-1.5 text-left text-xs transition disabled:opacity-50",
-                  u.barge_in
-                    ? cx("border-amber-300 bg-amber-50 hover:bg-amber-100", speakingTurn && "ring-2 ring-amber-400")
-                    : "border-slate-200 bg-slate-50 hover:bg-slate-100",
-                )}
-              >
-                <span className="block text-slate-800">“{u.text}”</span>
-                {u.hint && <span className="text-[10px] text-slate-500">{u.barge_in ? "⚡ " : ""}{u.hint}</span>}
-              </button>
-            ))}
+        <div className="space-y-2.5 border-t border-[#DDE6E1] bg-[#F7F9F8] px-5 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#0D1F1B]">Sample caller phrases</span>
+            <button
+              type="button"
+              onClick={() => setShowPhrases((v) => !v)}
+              className="cursor-pointer text-sm font-medium text-[#0F766E] hover:text-[#0B2922]"
+            >
+              {showPhrases ? "Hide phrases" : "Show phrases"}
+            </button>
           </div>
+
+          {showPhrases && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {profile.utterances.map((u, idx) => {
+                const isPlaying = playingClip?.index === idx;
+                return (
+                  <button
+                    key={u.text}
+                    type="button"
+                    disabled={!!takenOver}
+                    onClick={() => playClipAndSend(u.text, idx)}
+                    className={cx(
+                      "cursor-pointer rounded-xl border px-3 py-2 text-left text-sm leading-snug transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50",
+                      isPlaying
+                        ? "border-[#0B2922] bg-[#E8F1ED] ring-2 ring-[#0F766E]/40"
+                        : u.barge_in
+                          ? cx(
+                              "border-amber-300 bg-amber-50 hover:bg-amber-100",
+                              speakingTurn && "ring-2 ring-amber-400",
+                            )
+                          : "border-[#DDE6E1] bg-white hover:border-[#0F766E] hover:bg-[#EEF3F0]/50",
+                    )}
+                  >
+                    <span className="block font-medium text-[#0D1F1B]">{u.text}</span>
+                    {(u.hint || (callerVoice && !muted)) && (
+                      <span className="mt-1 flex items-center justify-between gap-2 text-sm text-[#4B615A]">
+                        <span>{u.hint ?? ""}</span>
+                        {callerVoice && !muted && (
+                          <span
+                            className={cx(
+                              "inline-flex shrink-0 items-center gap-1 font-medium",
+                              isPlaying ? "text-[#0F766E]" : "text-[#4B615A]",
+                            )}
+                          >
+                            <VolumeIcon className="h-3.5 w-3.5" />
+                            {isPlaying ? "Speaking..." : "Voice"}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <form
-            className="mt-2 flex gap-2"
+            className="flex gap-2.5"
             onSubmit={(e) => {
               e.preventDefault();
               say(typed);
@@ -415,103 +619,76 @@ export function VoiceCallerPane() {
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               maxLength={1000}
-              placeholder="Or type what the caller says…"
-              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-teal-500 focus:outline-none"
+              placeholder="Type what the caller says..."
+              className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBD7D1] bg-white px-4 text-sm text-[#0D1F1B] placeholder:text-[#6D827B] focus:border-[#0F766E] focus:outline-none"
             />
-            <button type="submit" disabled={!typed.trim() || !!takenOver} className="rounded-lg bg-slate-800 px-3 text-sm text-white disabled:opacity-40">
-              Say
+            <button
+              type="submit"
+              disabled={!typed.trim() || !!takenOver}
+              className="h-11 cursor-pointer rounded-xl bg-[#0B2922] px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#143F35] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Send
             </button>
           </form>
         </div>
       )}
-
-      <div ref={scrollRef} className="min-h-40 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-        {turns.length === 0 ? (
-          <EmptyNote>Start the call, then speak, tap an utterance or type. Each turn streams here live.</EmptyNote>
-        ) : (
-          turns.map((t) => <TurnRow key={t.key} t={t} speaking={t.turnId !== undefined && t.turnId === speakingTurn} />)
-        )}
-      </div>
-
-      <LatencyHud latency={latency} />
     </PaneShell>
   );
 }
 
 function TurnRow({ t, speaking }: { t: Turn; speaking: boolean }) {
-  if (t.role === "SYSTEM") return <p className="text-center text-[11px] text-slate-500">{t.text}</p>;
-  if (t.role === "USER")
+  if (t.role === "SYSTEM") {
+    return <p className="py-1 text-center text-sm text-[#4B615A]">{t.text}</p>;
+  }
+  if (t.role === "USER") {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-sky-600 px-3 py-2 text-sm text-white">
-          {t.bargeIn && <span className="mb-0.5 block text-[10px] font-semibold text-amber-200">⚡ BARGE-IN</span>}
+        <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#0B2922] px-4 py-3 text-[15px] leading-relaxed text-white">
+          {t.bargeIn && <span className="mb-1 block text-sm font-semibold text-amber-200">Interrupted</span>}
           {t.text}
         </div>
       </div>
     );
+  }
   const cut = t.committed !== undefined && t.committed !== null;
-  const spoken = cut ? t.committed ?? "" : t.text;
+  const spoken = cut ? (t.committed ?? "") : t.text;
   const dropped = cut ? t.text.slice(spoken.length) : "";
   return (
     <div className="flex justify-start">
-      <div className={cx("max-w-[90%] rounded-2xl rounded-bl-sm px-3 py-2 text-sm", t.escalated ? "bg-red-50 ring-1 ring-red-200" : "bg-slate-100")}>
-        <div className="mb-1 flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-semibold text-teal-700">AROGYADESK</span>
-          {speaking && <Pill tone="teal">speaking</Pill>}
+      <div
+        className={cx(
+          "max-w-[88%] rounded-2xl rounded-bl-sm px-4 py-3 text-[15px] leading-relaxed",
+          t.escalated ? "border border-red-200 bg-red-50" : "bg-[#EEF3F0]",
+        )}
+      >
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-[#0F766E]">Receptionist</span>
+          {speaking && <Pill tone="teal">Speaking</Pill>}
           {t.safety && t.safety.action !== "ALLOW" && (
             <Pill tone="red" title={t.safety.reason ?? ""}>
-              {t.safety.gate_triggered} · {t.safety.action}
+              {t.safety.action === "ESCALATE" ? "Escalated to nurse" : "Policy boundary applied"}
             </Pill>
           )}
-          {t.engine && <span className="text-[10px] text-slate-400">{t.engine}</span>}
         </div>
-        <p className="text-slate-800">
+        <p className="text-[#0D1F1B]">
           {spoken}
           {dropped && (
-            <span className="text-slate-400 line-through decoration-slate-400" title="Never heard by the caller — not saved to history">
+            <span
+              className="text-[#6D827B] line-through decoration-[#6D827B]"
+              title="Unspoken portion not saved to history"
+            >
               {spoken ? " " : ""}
               {dropped.trimStart()}
             </span>
           )}
         </p>
-        {cut && (
-          <p className="mt-1 text-[10px] text-amber-700">
-            Interrupted · saved {spoken.length} chars, dropped {dropped.length} ({t.method})
+        {cut && <p className="mt-1.5 text-sm font-medium text-amber-700">Interrupted mid-sentence</p>}
+        {!!t.citations?.length && (
+          <p className="mt-1.5 text-sm text-[#4B615A]">
+            Verified policy: {t.citations.map((c) => c.title || c.doc_id).join(", ")}
           </p>
         )}
-        {!!t.citations?.length && (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {t.citations.map((c) => (
-              <Pill key={c.doc_id} tone="violet" title={c.title}>
-                {c.doc_id}
-              </Pill>
-            ))}
-          </div>
-        )}
       </div>
-    </div>
-  );
-}
-
-function LatencyHud({ latency }: { latency: LatencyMetric | null }) {
-  const cells: [string, number | undefined][] = [
-    ["STT", latency?.stt_ms],
-    ["Gate 1", latency?.gate1_ms],
-    ["Gate 2", latency?.gate2_ms],
-    ["LLM + tools", latency?.llm_tool_ms],
-    ["TTS 1st byte", latency?.tts_first_byte_ms],
-    ["Total e2e", latency?.total_e2e_ms],
-  ];
-  return (
-    <div className="grid grid-cols-3 gap-px border-t border-slate-100 bg-slate-100 text-center sm:grid-cols-6">
-      {cells.map(([label, v]) => (
-        <div key={label} className="bg-white px-1 py-1.5">
-          <div className="text-[10px] text-slate-500">{label}</div>
-          <div className={cx("font-mono text-xs font-semibold", label === "Total e2e" && v !== undefined && v < 1000 ? "text-emerald-700" : "text-slate-800")}>
-            {fmtMs(v)}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

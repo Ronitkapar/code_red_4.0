@@ -6,7 +6,6 @@ import type { WaAction, WaButton, WaMessage, WaThread } from "@/lib/types";
 import { fmtTime, useWorkspace } from "@/lib/workspace";
 import { EmptyNote, StateBadge, cx } from "./ui";
 
-// Message buttons the backend can act on (POST /api/whatsapp/action). Others are staff/voice-handled.
 const BUTTON_ACTIONS: Record<string, WaAction> = {
   confirm: "CONFIRM_VISIT",
   reschedule: "REQUEST_RESCHEDULE",
@@ -24,9 +23,9 @@ export function WhatsAppPane() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const version = patientId ? ws.feed.waVersion[patientId] ?? 0 : 0;
+  const version = patientId ? (ws.feed.waVersion[patientId] ?? 0) : 0;
   const session = useMemo(
-    () => (patientId ? ws.opd?.sessions.find((s) => s.patient_id === patientId) ?? null : null),
+    () => (patientId ? (ws.opd?.sessions.find((s) => s.patient_id === patientId) ?? null) : null),
     [ws.opd, patientId],
   );
 
@@ -55,14 +54,25 @@ export function WhatsAppPane() {
     setTimeout(() => setToast(null), 4500);
   };
 
-  const act = async (action: WaAction, key: string, extra: { appointment_id?: string; payload?: Record<string, unknown> } = {}) => {
+  const act = async (
+    action: WaAction,
+    key: string,
+    extra: { appointment_id?: string; payload?: Record<string, unknown> } = {},
+  ) => {
     if (!patientId) return;
     setBusy(key);
     try {
       const r = await postJSON<{ journey_state: string; previous_state: string }>("/api/whatsapp/action", {
-        action, patient_id: patientId, ...extra,
+        action,
+        patient_id: patientId,
+        ...extra,
       });
-      flash(true, r.previous_state !== r.journey_state ? `Journey ${r.previous_state} → ${r.journey_state}` : `${action.replaceAll("_", " ").toLowerCase()} ✓`);
+      flash(
+        true,
+        r.previous_state !== r.journey_state
+          ? `Patient status updated to ${r.journey_state.toLowerCase().replaceAll("_", " ")}`
+          : `${action.replaceAll("_", " ").toLowerCase()} completed`,
+      );
       load();
     } catch (e) {
       flash(false, errorText(e));
@@ -87,70 +97,114 @@ export function WhatsAppPane() {
   };
 
   const patients = ws.opd?.patients ?? [];
+  const initials = thread
+    ? thread.patient.name
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase()
+    : "AD";
 
   return (
-    <section className="flex min-h-0 flex-col items-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 p-3 shadow-sm">
-      <div className="mb-2 flex w-full max-w-[380px] items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">WhatsApp Companion</h2>
+    <div className="flex h-full min-h-[520px] flex-col bg-white">
+      {/* Desktop patient header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DDE6E1] px-6 py-3.5">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#0B2922] text-sm font-semibold text-white">
+            {initials}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <p className="truncate text-base font-semibold text-[#0D1F1B]">
+                {thread ? thread.patient.name : "ArogyaDesk WhatsApp"}
+              </p>
+              {session && <StateBadge state={session.journey_state} />}
+            </div>
+            <p className="truncate text-sm text-[#4B615A] tabular-nums">
+              {thread ? thread.patient.phone_masked : "Select or register a patient to view messages"}
+            </p>
+          </div>
+        </div>
+
         <select
-          aria-label="Patient phone"
+          aria-label="Select patient"
           value={patientId ?? ""}
           onChange={(e) => ws.setWaPatientId(e.target.value || null)}
-          className="max-w-[60%] rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs"
+          className="h-10 max-w-xs rounded-xl border border-[#CBD7D1] bg-white px-3 py-2 text-sm leading-normal text-[#0D1F1B] focus:border-[#0F766E] focus:outline-none"
         >
-          <option value="">— choose patient —</option>
+          <option value="">Choose patient</option>
           {patients.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name} · {p.phone_masked}
+              {p.name} ({p.phone_masked})
             </option>
           ))}
         </select>
       </div>
 
-      {/* phone frame */}
-      <div className="flex min-h-[520px] w-full max-w-[380px] flex-1 flex-col overflow-hidden rounded-[2rem] border-[6px] border-slate-800 bg-[#efeae2] shadow-xl">
-        <div className="flex items-center gap-2 bg-[#075e54] px-3 py-2.5 text-white">
-          <div className="grid h-8 w-8 place-items-center rounded-full bg-white/20 text-xs font-bold">AD</div>
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-sm font-semibold">ArogyaDesk Hospital ✓</p>
-            <p className="truncate text-[11px] text-white/80">
-              {thread ? `to ${thread.patient.name} · ${thread.patient.phone_masked}` : "Business account"}
-            </p>
-          </div>
-          {session && <StateBadge state={session.journey_state} size="xs" />}
-        </div>
-
-        <div ref={scrollRef} className="flex-1 space-y-2 overflow-y-auto px-3 py-3" aria-live="polite">
-          {!patientId ? (
-            <EmptyNote>No patient linked yet. The thread appears as soon as the caller is identified or registered.</EmptyNote>
-          ) : loading && !thread ? (
-            <p className="text-center text-xs text-slate-500">Loading…</p>
-          ) : thread && thread.messages.length === 0 ? (
-            <EmptyNote>No messages for {thread.patient.name} yet.</EmptyNote>
-          ) : (
-            thread?.messages.map((m) => <Bubble key={m.id} m={m} busy={busy} onButton={(b) => {
-              const action = BUTTON_ACTIONS[b.id];
-              if (!action) return;
-              const p = b.payload ?? {};
-              act(action, `${m.id}:${b.id}`, {
-                appointment_id: typeof p.appointment_id === "string" ? p.appointment_id : undefined,
-                payload: action === "ACCEPT_WAITLIST_OFFER" ? { waitlist_id: p.waitlist_id } : undefined,
-              });
-            }} />)
-          )}
-        </div>
-
-        {toast && (
-          <p role="status" className={cx("mx-3 mb-1 rounded-md px-2 py-1 text-center text-[11px]", toast.ok ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700")}>
-            {toast.text}
-          </p>
+      {/* Messages area */}
+      <div
+        ref={scrollRef}
+        className="console-scroll flex-1 space-y-3 overflow-y-auto bg-[#F4F7F5] px-6 py-5"
+        aria-live="polite"
+      >
+        {!patientId ? (
+          <EmptyNote>
+            No patient linked yet. The WhatsApp thread appears automatically as soon as a caller is identified or
+            registered.
+          </EmptyNote>
+        ) : loading && !thread ? (
+          <p className="py-6 text-center text-sm text-[#4B615A]">Loading messages...</p>
+        ) : thread && thread.messages.length === 0 ? (
+          <EmptyNote>No WhatsApp messages for {thread.patient.name} yet.</EmptyNote>
+        ) : (
+          thread?.messages.map((m) => (
+            <Bubble
+              key={m.id}
+              m={m}
+              busy={busy}
+              onButton={(b) => {
+                const action = BUTTON_ACTIONS[b.id];
+                if (!action) return;
+                const p = b.payload ?? {};
+                act(action, `${m.id}:${b.id}`, {
+                  appointment_id: typeof p.appointment_id === "string" ? p.appointment_id : undefined,
+                  payload: action === "ACCEPT_WAITLIST_OFFER" ? { waitlist_id: p.waitlist_id } : undefined,
+                });
+              }}
+            />
+          ))
         )}
+      </div>
 
-        {/* 1-tap actions */}
-        <div className="grid grid-cols-3 gap-1 border-t border-black/5 bg-[#f0f2f5] px-2 pt-2">
-          <QuickAction label="Confirm Visit" disabled={!patientId || !!busy} onClick={() => act("CONFIRM_VISIT", "q:confirm")} />
-          <QuickAction label="Request Evening Slot" disabled={!patientId || !!busy} onClick={() => act("REQUEST_RESCHEDULE", "q:resched")} />
-          <QuickAction label="Mark Report Uploaded" disabled={!patientId || !!busy} onClick={() => fileRef.current?.click()} />
+      {toast && (
+        <p
+          role="status"
+          className={cx(
+            "border-t px-6 py-2.5 text-center text-sm font-medium",
+            toast.ok
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-red-200 bg-red-50 text-red-700",
+          )}
+        >
+          {toast.text}
+        </p>
+      )}
+
+      {/* Quick actions + desktop composer */}
+      <div className="space-y-3 border-t border-[#DDE6E1] bg-white px-6 py-4">
+        <div className="grid grid-cols-3 gap-2.5">
+          <QuickAction label="Confirm visit" disabled={!patientId || !!busy} onClick={() => act("CONFIRM_VISIT", "q:confirm")} />
+          <QuickAction
+            label="Request evening slot"
+            disabled={!patientId || !!busy}
+            onClick={() => act("REQUEST_RESCHEDULE", "q:resched")}
+          />
+          <QuickAction
+            label="Upload report"
+            disabled={!patientId || !!busy}
+            onClick={() => fileRef.current?.click()}
+          />
           <input
             ref={fileRef}
             type="file"
@@ -159,13 +213,13 @@ export function WhatsAppPane() {
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              // Only the file name is sent: the demo never uploads document contents.
               if (f) act("UPLOAD_REPORT", "q:upload", { payload: { file_name: f.name } });
             }}
           />
         </div>
+
         <form
-          className="flex gap-1.5 bg-[#f0f2f5] p-2"
+          className="flex gap-2.5"
           onSubmit={(e) => {
             e.preventDefault();
             sendReply();
@@ -176,15 +230,19 @@ export function WhatsAppPane() {
             onChange={(e) => setReply(e.target.value)}
             disabled={!session}
             maxLength={1000}
-            placeholder={session ? "Reply as patient (e.g. 4 baje kar do)" : "Link a patient to reply"}
-            className="min-w-0 flex-1 rounded-full bg-white px-3 py-1.5 text-sm focus:outline-none disabled:opacity-60"
+            placeholder={session ? "Reply as patient (e.g. 4 baje kar do)" : "Link a patient to send a reply"}
+            className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBD7D1] bg-white px-4 text-sm text-[#0D1F1B] placeholder:text-[#6D827B] focus:border-[#0F766E] focus:outline-none disabled:bg-[#F7F9F8] disabled:opacity-60"
           />
-          <button type="submit" disabled={!reply.trim() || !session || busy === "reply"} className="grid h-8 w-8 place-items-center rounded-full bg-[#00a884] text-white disabled:opacity-40" aria-label="Send">
-            ➤
+          <button
+            type="submit"
+            disabled={!reply.trim() || !session || busy === "reply"}
+            className="h-11 cursor-pointer rounded-xl bg-[#0F766E] px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Send
           </button>
         </form>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -194,14 +252,13 @@ function QuickAction({ label, onClick, disabled }: { label: string; onClick(): v
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="rounded-lg bg-white px-1 py-1.5 text-[11px] leading-tight font-medium text-[#008069] shadow-sm hover:bg-emerald-50 disabled:opacity-40"
+      className="h-10 cursor-pointer rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3 text-sm font-medium text-[#0D1F1B] transition-colors duration-200 hover:bg-[#EEF3F0] disabled:cursor-not-allowed disabled:opacity-45"
     >
       {label}
     </button>
   );
 }
 
-// Only messages that issue a token ("OPD Token: OPD-C12") get the token card, not ones that mention one.
 const TOKEN_RE = /OPD Token:\s*(OPD-[A-Z]\d+)/;
 
 function Bubble({ m, busy, onButton }: { m: WaMessage; busy: string | null; onButton(b: WaButton): void }) {
@@ -210,23 +267,33 @@ function Bubble({ m, busy, onButton }: { m: WaMessage; busy: string | null; onBu
   const lines = m.body.split("\n");
   return (
     <div className={cx("flex", mine ? "justify-end" : "justify-start")}>
-      <div className={cx("max-w-[88%] rounded-lg px-2.5 py-1.5 text-[13px] shadow-sm", mine ? "rounded-tr-none bg-[#d9fdd3]" : "rounded-tl-none bg-white")}>
+      <div
+        className={cx(
+          "max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed shadow-sm",
+          mine
+            ? "rounded-tr-sm bg-[#D9F2E6] text-[#0D1F1B]"
+            : "rounded-tl-sm border border-[#DDE6E1] bg-white text-[#0D1F1B]",
+        )}
+      >
         {token && (
-          <div className="mb-1.5 flex items-center justify-between rounded-md bg-teal-600 px-2 py-1.5 text-white">
-            <span className="text-[10px] tracking-wide uppercase opacity-80">OPD Token</span>
-            <span className="font-mono text-base font-bold">{token}</span>
+          <div className="mb-2.5 flex items-center justify-between rounded-xl bg-[#0B2922] px-4 py-2.5 text-white">
+            <span className="text-sm text-white/80">OPD Token</span>
+            <span className="text-lg font-bold tabular-nums">{token}</span>
           </div>
         )}
-        <div className="space-y-0.5 text-slate-800">
+        <div className="space-y-1 text-[#0D1F1B]">
           {lines.map((l, i) => (
-            <p key={i} className={cx(i === 0 && !mine && "font-medium", /^(Prep|Bring|Please bring|•|-)/i.test(l) && "text-slate-700")}>
+            <p key={i} className={cx(i === 0 && !mine && "font-semibold")}>
               {l || " "}
             </p>
           ))}
         </div>
-        <p className="mt-0.5 text-right text-[10px] text-slate-400">{fmtTime(m.created_at)}{mine ? " ✓✓" : ""}</p>
+        <p className="mt-1.5 text-right text-sm text-[#4B615A] tabular-nums">
+          {fmtTime(m.created_at)}
+          {mine ? " · Read" : ""}
+        </p>
         {!!m.action_buttons.length && (
-          <div className="mt-1 grid gap-1 border-t border-slate-100 pt-1">
+          <div className="mt-2.5 flex flex-wrap gap-2 border-t border-[#DDE6E1] pt-2.5">
             {m.action_buttons.map((b) => {
               const actionable = b.id in BUTTON_ACTIONS;
               return (
@@ -234,11 +301,16 @@ function Bubble({ m, busy, onButton }: { m: WaMessage; busy: string | null; onBu
                   key={b.id}
                   type="button"
                   disabled={!actionable || !!busy}
-                  title={actionable ? undefined : "Handled by the front desk / voice agent in this demo"}
+                  title={actionable ? undefined : "Handled by the front desk in this demo"}
                   onClick={() => onButton(b)}
-                  className={cx("rounded py-1 text-xs font-medium", actionable ? "text-[#008069] hover:bg-emerald-50" : "cursor-not-allowed text-slate-400")}
+                  className={cx(
+                    "h-10 rounded-xl border px-4 text-sm font-semibold transition-colors duration-200",
+                    actionable
+                      ? "cursor-pointer border-[#DDE6E1] bg-[#F7F9F8] text-[#0F766E] hover:bg-[#EEF3F0]"
+                      : "cursor-not-allowed border-[#DDE6E1] bg-[#F7F9F8] text-[#82978F]",
+                  )}
                 >
-                  {busy === `${m.id}:${b.id}` ? "…" : b.label}
+                  {busy === `${m.id}:${b.id}` ? "Working..." : b.label}
                 </button>
               );
             })}
