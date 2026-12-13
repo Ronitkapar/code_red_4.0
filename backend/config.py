@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Iterator
+from typing import AsyncIterator, Iterator
+from weakref import WeakKeyDictionary
+
+import asyncio
+import httpx
 
 from dotenv import load_dotenv
 
@@ -79,13 +83,15 @@ def isolated(path: Path) -> Iterator[None]:
         _DB_OVERRIDE.reset(db_token)
 
 # Gate 2 semantic classifier (Gemini). Unset key => local deterministic heuristic only.
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-GATE2_TIMEOUT_S = float(os.getenv("GATE2_TIMEOUT_S", "2.5"))
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GATE2_TIMEOUT_S = float(os.getenv("GATE2_TIMEOUT_S", "4.0"))
 
 # Stage 3 orchestrator (tool-calling LLM). Unset GEMINI_API_KEY => deterministic offline engine.
-LLM_MODEL = os.getenv("LLM_MODEL", GEMINI_MODEL)
-LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "4"))
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "12"))
 LLM_MAX_TOOL_ROUNDS = 4
+HYBRID_FAST_PATH = os.getenv("HYBRID_FAST_PATH", "false").lower() == "true"
+EVAL_RETRY_429 = False
 TOOL_TIMEOUT_S = float(os.getenv("TOOL_TIMEOUT_S", "2"))
 HMS_RETRY_DELAY_MS = int(os.getenv("HMS_RETRY_DELAY_MS", "300"))
 LOW_CONF_THRESHOLD = float(os.getenv("LOW_CONF_THRESHOLD", "0.55"))
@@ -94,10 +100,34 @@ LOW_CONF_MAX_STREAK = 2
 # Stage 4 voice gateway. Unset SARVAM_API_KEY => browser Web Speech STT/TTS fallback.
 SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").rstrip("/")
 SARVAM_STT_MODEL = os.getenv("SARVAM_STT_MODEL", "saarika:v2.5")
-SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v2")
-SARVAM_TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "anushka")
-SARVAM_TIMEOUT_S = float(os.getenv("SARVAM_TIMEOUT_S", "3"))
+SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
+SARVAM_TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "priya")
+SARVAM_TTS_SAMPLE_RATE = int(os.getenv("SARVAM_TTS_SAMPLE_RATE", "16000"))
+SARVAM_TTS_PACE = float(os.getenv("SARVAM_TTS_PACE", "1.02"))
+SARVAM_TTS_TEMPERATURE = float(os.getenv("SARVAM_TTS_TEMPERATURE", "0.8"))
+SARVAM_TIMEOUT_S = float(os.getenv("SARVAM_TIMEOUT_S", "12"))
 VOICE_MAX_AUDIO_BYTES = int(os.getenv("VOICE_MAX_AUDIO_BYTES", "2000000"))
 VOICE_MAX_TEXT_CHARS = 1000
 SUPERVISOR_REPLAY = int(os.getenv("SUPERVISOR_REPLAY", "50"))
 SUPERVISOR_QUEUE_MAX = 256
+
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_LOOP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[float, httpx.AsyncClient]] = WeakKeyDictionary()
+
+
+@asynccontextmanager
+async def http_client(timeout: float) -> AsyncIterator[httpx.AsyncClient]:
+    """Return a warm persistent AsyncClient per event loop + timeout in live mode,
+    or construct via httpx.AsyncClient directly whenever tests monkeypatch httpx."""
+    ctor = httpx.AsyncClient
+    if ctor is not _REAL_HTTPX_ASYNC_CLIENT:
+        async with ctor(timeout=timeout) as client:
+            yield client
+        return
+    loop = asyncio.get_running_loop()
+    per_loop = _LOOP_CLIENTS.setdefault(loop, {})
+    client = per_loop.get(timeout)
+    if client is None or client.is_closed:
+        client = ctor(timeout=timeout, limits=httpx.Limits(max_connections=32, max_keepalive_connections=16))
+        per_loop[timeout] = client
+    yield client

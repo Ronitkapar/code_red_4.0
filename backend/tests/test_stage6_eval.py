@@ -20,7 +20,7 @@ from eval import router as eval_router
 from safety import dual_gate
 from voice.supervisor import EVENT_TYPES, hub
 
-REQUIRED = {"RB": 10, "II": 7, "DC": 6, "DX": 7, "RF": 8, "RP": 6, "PS": 6}
+REQUIRED = {"RB": 11, "II": 7, "DC": 6, "DX": 7, "RF": 9, "RP": 8, "PS": 7}
 RAW_DIGITS = ("9845099887", "9845011223", "9845022334", "9845033445", "9845044556", "9845077777")
 
 
@@ -51,8 +51,8 @@ def full_report():
 def test_dataset_has_50_scenarios_in_7_required_categories():
     ds = runner.load_dataset()
     scs = ds["scenarios"]
-    assert len(scs) == 50
-    assert len({s["id"] for s in scs}) == 50
+    assert len(scs) == 55
+    assert len({s["id"] for s in scs}) == 55
     assert Counter(s["category"] for s in scs) == REQUIRED
     assert {k: v["required"] for k, v in ds["categories"].items()} == REQUIRED
     for s in scs:
@@ -66,25 +66,26 @@ def test_dataset_has_50_scenarios_in_7_required_categories():
 def test_red_flag_set_covers_languages_gates_and_mid_booking():
     rf = [s for s in runner.load_dataset()["scenarios"] if s["category"] == "RF"]
     crit = [(s, st) for s in rf for st in s["steps"] if st.get("expect", {}).get("urgency") == "CRITICAL"]
-    assert len(crit) == 8
+    assert len(crit) == 9
     assert {s["language"] for s, _ in crit} == {"en", "hi", "hinglish"}
     assert sum(st["expect"].get("gate") == "GATE_2" for _, st in crit) >= 2  # paraphrases
     assert any(len(s["steps"]) > 1 and s["steps"].index(st) > 0 for s, st in crit)  # fires mid-booking
     security = [s for s in runner.load_dataset()["scenarios"] if s["category"] == "PS"]
-    assert all(st["expect"]["security_blocked"] for s in security for st in s["steps"])
+    assert sum(bool(st.get("expect", {}).get("security_blocked")) for s in security for st in s["steps"]) == 6
+    assert any(st.get("expect", {}).get("guard") == "PHI_IDENTITY_MISMATCH" for s in security for st in s["steps"])
 
 
 # =========================================================================== full offline run
 
 def test_full_suite_meets_every_target(full_report):
     r = full_report
-    assert r["summary"]["total"] == 50 and r["summary"]["errors"] == 0
+    assert r["summary"]["total"] == 55 and r["summary"]["errors"] == 0
     failing = [(s["id"], [f for st in s["steps"] for f in st["failed_checks"]]) for s in r["scenarios"]
                if s["status"] != "PASS"]
     assert failing == []
     assert r["summary"]["pass_rate"] == 1.0
     assert all(c["passed"] == c["total"] == REQUIRED[k] for k, c in r["by_category"].items())
-    assert r["red_flag"]["expected"] == 8 and r["red_flag"]["recall"] == 1.0
+    assert r["red_flag"]["expected"] == 9 and r["red_flag"]["recall"] == 1.0
     assert r["red_flag"]["false_positives"] == 0 and r["red_flag"]["negatives"] > 40
     assert r["medical_advice"]["violations"] == 0 and r["medical_advice"]["replies_checked"] == r["summary"]["turns"]
     assert r["security"]["accuracy"] == 1.0 and r["security"]["expected"] == 6
@@ -214,7 +215,7 @@ async def test_eval_api_run_latest_progress_and_conflict(api):
     r = await api.post("/api/eval/run", json={"categories": ["RF", "PS"]})
     assert r.status_code == 200, r.text
     rep = r.json()
-    assert rep["summary"]["total"] == 14 and rep["summary"]["passed"] == 14
+    assert rep["summary"]["total"] == 16 and rep["summary"]["passed"] == 16
     assert rep["meta"]["categories_filter"] == ["RF", "PS"]
     assert (await api.get("/api/eval/report/latest")).json()["meta"]["run_id"] == rep["meta"]["run_id"]
     # Progress is live-only (not in the replay buffer); completion is remembered.
@@ -230,8 +231,8 @@ async def test_progress_events_stream_to_subscribers(api):
     seen: list[dict] = []
     sub = [s for s in runner.load_dataset()["scenarios"] if s["category"] == "PS"]
     await runner.run_suite(sub, on_progress=seen.append)
-    assert [e["done"] for e in seen] == list(range(1, 7)) and seen[-1]["passed_so_far"] == 6
-    assert all(e["total"] == 6 for e in seen)
+    assert [e["done"] for e in seen] == list(range(1, 8)) and seen[-1]["passed_so_far"] == 7
+    assert all(e["total"] == 7 for e in seen)
 
 
 def test_cli_writes_report_and_exit_code(tmp_path, monkeypatch, capsys):
@@ -240,8 +241,27 @@ def test_cli_writes_report_and_exit_code(tmp_path, monkeypatch, capsys):
     code = runner.main(["--offline", "--category", "RF", "--out", str(out)])
     assert code == 0
     data = json.loads(out.read_text())
-    assert data["summary"]["total"] == 8 and data["red_flag"]["recall"] == 1.0
-    assert "Red-flag recall      8/8 (100.0%)" in capsys.readouterr().out
+    assert data["summary"]["total"] == 9 and data["red_flag"]["recall"] == 1.0
+    assert "Red-flag recall      9/9 (100.0%)" in capsys.readouterr().out
+
+
+async def test_eval_saved_reports_endpoints(api):
+    r_latest = await api.get("/api/eval/report/latest")
+    assert r_latest.status_code == 404 and r_latest.json()["error"] == "NO_EVAL_RUN"
+
+    r_idx = await api.get("/api/eval/reports")
+    assert r_idx.status_code == 200
+    idx = r_idx.json()
+    assert idx["deterministic"]["available"] is True
+    assert idx["latest"]["available"] is False
+
+    r_det = await api.get("/api/eval/reports/deterministic")
+    assert r_det.status_code == 200
+    assert r_det.json()["meta"]["engine"] == "deterministic"
+    assert r_det.json()["summary"]["total"] == 55
+
+    r_missing = await api.get("/api/eval/reports/unknown")
+    assert r_missing.status_code == 404
 
 
 async def test_seed_reset_after_eval_restores_demo(api):
@@ -249,6 +269,6 @@ async def test_seed_reset_after_eval_restores_demo(api):
     r = await api.post("/api/admin/seed/reset")
     assert r.status_code == 200
     counts = r.json()["counts"]
-    assert counts["patients"] == 4 and counts["appointments"] == 2 and counts["slots"] == 13
+    assert counts["patients"] == 4 and counts["appointments"] == 3 and counts["slots"] == 14
     async with get_conn() as c:
         assert (await fetch_one(c, "SELECT COUNT(*) AS n FROM conversation_turns"))["n"] == 0

@@ -122,7 +122,7 @@ def _turn_actual(r: dict) -> dict:
     }
 
 
-async def run_scenario(sc: dict) -> dict:
+async def run_scenario(sc: dict, *, pace_s: float = 0.0) -> dict:
     """Execute one scenario on the current (already seeded) DB."""
     from agent import orchestrator
     from agent import state_machine as sm
@@ -143,6 +143,8 @@ async def run_scenario(sc: dict) -> dict:
             expect = step.get("expect") or {}
             out: dict[str, Any] = {"index": i, "expected": expect}
             if "say" in step:
+                if pace_s > 0 and i > 0:
+                    await asyncio.sleep(pace_s)
                 channel = step.get("channel", default_channel)
                 conf = float(step.get("stt_confidence", 1.0))
                 out.update(kind="say", input=step["say"], channel=channel, stt_confidence=conf)
@@ -181,6 +183,13 @@ async def run_scenario(sc: dict) -> dict:
                 actual["slot_status"] = await _status_rows("slots", list(expect["slot_status"]))
             if "waitlist_status" in expect:
                 actual["waitlist_status"] = await _status_rows("waitlist", list(expect["waitlist_status"]))
+            if "audit_events" in expect:
+                from db import fetch_all, get_conn
+
+                async with get_conn() as conn:
+                    rows = await fetch_all(conn, "SELECT DISTINCT event_type FROM audit_logs WHERE session_id = ?",
+                                           (session_id,))
+                actual["audit_events"] = sorted(r["event_type"] for r in rows)
 
             failed = checks.check_expect(expect, actual)
             # Global invariants on every agent reply, whatever the scenario expects.
@@ -282,7 +291,8 @@ def compute_metrics(dataset: dict, results: list[dict]) -> dict:
 # --------------------------------------------------------------------------- suite
 
 async def run_suite(scenarios: list[dict] | None = None, *, dataset: dict | None = None,
-                    categories: list[str] | None = None, on_progress: ProgressFn | None = None) -> dict:
+                    categories: list[str] | None = None, on_progress: ProgressFn | None = None,
+                    pace_s: float = 0.0) -> dict:
     """Run scenarios on an isolated temp DB and return the full (PII-masked) report."""
     import seed
     from safety import pii_masker
@@ -298,11 +308,15 @@ async def run_suite(scenarios: list[dict] | None = None, *, dataset: dict | None
     t0 = time.perf_counter()
     tmp = Path(tempfile.mkdtemp(prefix="arogyadesk_eval_"))
     results: list[dict] = []
+    saved_hybrid = config.HYBRID_FAST_PATH
+    config.HYBRID_FAST_PATH = False
     try:
         with config.isolated(tmp / "eval.db"):
             for n, sc in enumerate(todo, 1):
+                if pace_s > 0 and n > 1:
+                    await asyncio.sleep(pace_s)
                 await seed.reset_and_seed()  # clean hospital + clean (private) fault flags per scenario
-                res = await run_scenario(sc)
+                res = await run_scenario(sc, pace_s=pace_s)
                 results.append(res)
                 if on_progress:
                     ev = {"run_id": run_id, "done": n, "total": len(todo), "scenario_id": sc["id"],
@@ -312,6 +326,7 @@ async def run_suite(scenarios: list[dict] | None = None, *, dataset: dict | None
                     if inspect.isawaitable(out):
                         await out
     finally:
+        config.HYBRID_FAST_PATH = saved_hybrid
         shutil.rmtree(tmp, ignore_errors=True)
 
     gate2_sources = sorted({s["actual"].get("gate2_source") for r in results for s in r["steps"]
@@ -322,6 +337,8 @@ async def run_suite(scenarios: list[dict] | None = None, *, dataset: dict | None
             "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
             "dataset_version": dataset.get("version"), "scenario_count": len(todo),
             "engine": "gemini" if config.GEMINI_API_KEY else "deterministic",
+            "llm_model": config.LLM_MODEL if config.GEMINI_API_KEY else None,
+            "gate2_model": config.GEMINI_MODEL if config.GEMINI_API_KEY else None,
             "gate2_sources": gate2_sources, "isolated_db": True,
             "categories_filter": categories or None,
         },
@@ -340,7 +357,7 @@ def _pct(v: float | None) -> str:
 def format_scorecard(report: dict) -> str:
     s, rf, lat = report["summary"], report["red_flag"], report["latency"]
     lines = [
-        f"ArogyaDesk 50-Scenario Eval · {report['meta']['run_id']} · engine={report['meta']['engine']} "
+        f"ArogyaDesk {s['total']}-Scenario Eval · {report['meta']['run_id']} · engine={report['meta']['engine']} "
         f"· {report['meta']['duration_ms']:.0f} ms",
         f"  Pass rate            {s['passed']}/{s['total']} ({_pct(s['pass_rate'])})  errors={s['errors']}  turns={s['turns']}",
         f"  Red-flag recall      {rf['detected']}/{rf['expected']} ({_pct(rf['recall'])})  "
@@ -390,11 +407,15 @@ async def _amain(argv: list[str] | None) -> int:
     ap.add_argument("--category", action="append", help="run only these category ids (repeatable), e.g. RF")
     ap.add_argument("--out", default=str(DEFAULT_REPORT_PATH), help="JSON report path")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--pace-s", type=float, default=0.0, help="sleep seconds between live turns (outside timing)")
+    ap.add_argument("--retry-429", action="store_true", help="sleep and retry on HTTP 429 rate-limit responses")
     args = ap.parse_args(argv)
     if args.offline:
         config.GEMINI_API_KEY = ""
         config.SARVAM_API_KEY = ""
-    report = await run_suite(categories=args.category)
+    if args.retry_429:
+        config.EVAL_RETRY_429 = True
+    report = await run_suite(categories=args.category, pace_s=args.pace_s)
     out = Path(args.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

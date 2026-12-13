@@ -6,18 +6,18 @@
 
 ## Core Capabilities
 
-- **Safe-First Dual-Gate Voice OS**: Streaming voice over WebSockets (`/ws/voice/{session_id}`) with barge-in reconciliation, a `<15 ms` deterministic Gate 1 red-flag / distress / prompt-injection circuit breaker, Gate 2 semantic urgency classification, DPDP PII masking, and append-only audit logging.
-- **Approved-Only Hospital RAG**: Local SQLite FTS5 + IDF-weighted confidence retrieval (`threshold = 0.6`) over `backend/data/hospital_kb.json` with Hinglish synonym expansion and clean refusal when no approved policy source matches.
-- **Zero-Amnesia Voice + WhatsApp Continuity**: Single patient-journey state machine (`NEW → INTAKE → BOOKED → PRE_VISIT → IN_HOSPITAL → FOLLOW_UP | ESCALATED`) shared across voice calls and the in-app WhatsApp Companion.
-- **OPD Command & Live Supervisor Console**: Real-time `/ws/supervisor` event stream with PII-masked transcripts, tool call traces, warm-handoff nurse takeover, atomic slot locking (`BEGIN IMMEDIATE`), automatic waitlist backfill on cancellations, fault injection (`hms_timeout`, doctor delay), and one-click follow-up recovery.
-- **Embedded 50-Scenario Evaluation Suite**: Isolated per-scenario evaluation runner (`backend/eval/`) covering 7 categories (`RB`, `II`, `DC`, `DX`, `RF`, `RP`, `PS`) via CLI or the Evaluation Suite tab.
+- **Safe-First Dual-Gate Voice OS**: Streaming voice over WebSockets (`/ws/voice/{session_id}`) with `MediaRecorder` → Sarvam STT (`saarika:v2.5`) & TTS (`bulbul:v3`) plus Browser Web Speech fallback toggle, barge-in reconciliation, `<15 ms` Gate 1 red-flag / distress / prompt-injection circuit breaker, fail-closed parallel Gate 2 (`gemini-3.5-flash-lite` + heuristic) write barrier, post-generation `_output_guard`, and DPDP PII masking.
+- **Shared-Phone PHI Guard & Multilingual RAG**: 1-step shared-phone identity verification (`phi_verified` on name/age) before disclosing billing or lab reports, plus Unicode/Devanagari FTS5 + IDF policy retrieval (`threshold = 0.6`) over `backend/data/hospital_kb.json` with Hindi/Hinglish synonym expansion and clean `NO_APPROVED_SOURCE` refusal.
+- **Zero-Amnesia Voice + WhatsApp Continuity**: Single patient-journey state machine (`NEW → VERIFYING → INTAKE → BOOKED → PRE_VISIT → IN_HOSPITAL → FOLLOW_UP | ESCALATED → RESOLVED`) shared across voice calls and the bidirectional WhatsApp Companion (`cancel`, `decline_offer`, `book_followup`, `rebook`, and free-text persistence).
+- **OPD Revenue Shield & Live Supervisor Console**: Real-time `/ws/supervisor` event stream with PII-masked transcripts, tool call traces, filterable **Audit History**, **Resolve & Return to AI** warm handoffs, live **Latency Budget HUD**, atomic slot locking (`BEGIN IMMEDIATE`) for bookings/reschedules/cancellations with automatic waitlist `HELD` backfill, live **Admin KPI Strip** (`₹ Revenue Protected`, containment %), and one-click **No-Show & Lab Follow-Up Recovery**.
+- **Dual-Mode 55-Scenario Evaluation Suite**: Isolated per-scenario evaluation runner (`backend/eval/`) covering 7 categories (`RB`, `II`, `DC`, `DX`, `RF`, `RP`, `PS`) in both **Deterministic Offline** and **Live Gemini** modes, plus a 5-utterance live Sarvam voice smoke benchmark and saved-report switching in the Evaluation Suite tab.
 
 ---
 
 ## Tech Stack
 
-- **Backend**: Python 3.13, FastAPI, WebSockets, SQLite (FTS5 + `BEGIN IMMEDIATE` transactions), `httpx` (Gemini REST & Sarvam STT/TTS adapters with deterministic/browser fallbacks), `pytest`.
-- **Frontend**: Next.js 15 (`15.5.29` App Router), React 19, TypeScript, Tailwind CSS v4, Web Speech API / WebSocket voice client.
+- **Backend**: Python 3.13, FastAPI, WebSockets, SQLite (FTS5 + `BEGIN IMMEDIATE` transactions + append-only audit triggers), `httpx` (Gemini `gemini-3.1-flash-lite` / `gemini-3.5-flash-lite` & Sarvam `saarika:v2.5` / `bulbul:v3` adapters with deterministic/browser fallbacks), `pytest`.
+- **Frontend**: Next.js 15 (`App Router`), React 19, TypeScript, Tailwind CSS v4, `MediaRecorder` + Web Speech API / WebSocket voice client.
 
 ---
 
@@ -25,27 +25,27 @@
 
 ```text
 .
-├── AGENTS.md                 # Agent guardrails & stage workflow
+├── AGENTS.md                 # Agent guardrails & workflow
 ├── backend/
-│   ├── main.py               # FastAPI entrypoint & router wiring
+│   ├── main.py               # FastAPI entrypoint, /health & WS routes
 │   ├── config.py             # Env config, isolated DB/fault ContextVars
 │   ├── db.py                 # SQLite schema, FTS5, append-only audit triggers
 │   ├── seed.py               # Deterministic demo seed & reset
-│   ├── admin/                # Admin, OPD snapshot, demo script, takeover, seed reset
-│   ├── agent/                # State machine, NLU, tools, replies, orchestrator
-│   ├── data/                 # hospital_kb.json, demo_script.json, eval_50_scenarios.json
-│   ├── eval/                 # 50-scenario evaluation runner, checks, API router
-│   ├── hms/                  # Mock HMS service (atomic booking, waitlist, labs)
-│   ├── rag/                  # Hospital policy retriever & /api/rag/query
-│   ├── safety/               # Dual-gate safety classifier & PII masker
-│   ├── tests/                # Stage 1–6 pytest suite (234 tests)
+│   ├── admin/                # Admin KPIs, OPD snapshot, audit history, faults, no-shows, takeover/resolve
+│   ├── agent/                # State machine, NLU, 10-tool ToolRunner, replies, orchestrator
+│   ├── data/                 # hospital_kb.json, eval_50_scenarios.json (55 scenarios), saved reports
+│   ├── eval/                 # 55-scenario dual-mode runner, voice_smoke.py, checks, /api/eval/*
+│   ├── hms/                  # Mock HMS service (atomic book/reschedule/cancel, waitlist, labs)
+│   ├── rag/                  # Unicode/Devanagari hospital policy retriever & /api/rag/query
+│   ├── safety/               # Dual-gate safety classifier & DPDP PII masker
+│   ├── tests/                # Stage 1–6 + Milestone A & B pytest suite
 │   └── voice/                # Sarvam/browser providers, voice WS gateway, supervisor hub
-├── docs/                     # Architecture, MVP spec, decisions, stage prompts & summaries
+├── docs/                     # Architecture, Evaluation Report, Product Brief, Demo Flow, Memory
 └── frontend/
     └── src/
         ├── app/              # Next.js App Router pages & global styles
         ├── components/       # 3-pane workspace, Voice, WhatsApp, Supervisor, OPD, Eval UI
-        └── lib/              # Typed API client, WebSocket voice client, workspace store
+        └── lib/              # Typed API client, MediaRecorder voice client, workspace store
 ```
 
 ---
@@ -82,43 +82,44 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000` in Chrome or Edge (for Web Speech API support).
+Open `http://localhost:3000` in Chrome or Edge (for `MediaRecorder` / Web Speech API support).
 
 ---
 
 ## Testing & Evaluation
 
-Run the full backend test suite (234 tests across Stages 1–6):
+Run the full backend test suite (Stages 1–6 + Milestones A & B):
 
 ```bash
 cd backend
-source .venv/bin/activate
-pytest tests/ -v
+.venv/bin/pytest tests/ -q
 ```
 
-Run the 50-scenario evaluation suite from the CLI:
+Run the 55-scenario evaluation suite from the CLI:
 
 ```bash
 cd backend
-python3 -m eval.runner --offline
+.venv/bin/python -m eval.runner --offline --out data/eval_report_deterministic.json
+.venv/bin/python -m eval.runner --pace-s 5.0 --retry-429 --out data/eval_report_live_gemini.json
+.venv/bin/python -m eval.voice_smoke --out data/voice_smoke_benchmark.json
 ```
 
-Optional flags: `--category RF` (filter by category) and `--out data/eval_report.json` (export JSON report).
-
-Frontend production build check:
+Frontend typecheck and production build:
 
 ```bash
 cd frontend
-npm run build
+npx tsc --noEmit && npm run build
 ```
 
 ---
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
+- [Architecture (Deliverable 04)](docs/ARCHITECTURE.md)
+- [Evaluation Report (Deliverable 05)](docs/EVALUATION_REPORT.md)
+- [Product Brief (Deliverable 06)](docs/PRODUCT_BRIEF.md)
+- [Live Demo Flow](docs/DEMO_FLOW.md)
 - [MVP Specification](docs/MVP_SPEC.md)
 - [Locked Decisions](docs/DECISIONS.md)
-- [Demo Flow](docs/DEMO_FLOW.md)
 - [Seed Data](docs/SEED_DATA.md)
 - [Working Memory & Contracts](docs/memory.md)

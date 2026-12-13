@@ -109,12 +109,13 @@ _POLICY_HINTS = re.compile(
     r"aadhaar|timing\w*|khulta|open|band|closed|kahan|kidhar|where|floor|parking|pharmacy|canteen|cafeteria|"
     r"visitor|attendant|visiting|ultrasound|tmt|treadmill|stress test|cashless|pre ?auth\w*|walk ?in|lift|"
     r"wheelchair|policy|charges?|fees?|turnaround|kitne ghante|kab tak|how many hours|tea|coffee|chai|"
-    r"खाली पेट|पानी|कहाँ|कहां|दस्तावेज|फास्टिंग"
+    r"खाली पेट|पानी|कहाँ|कहां|दस्तावेज|फास्टिंग|ओपीडी|समय|पार्किंग|फार्मेसी|फ़ार्मेसी|बीमा|कागजात|कागज़ात|उपवास|आपातकाल|इमरजेंसी|विजिटर|वार्ड|अल्ट्रासाउंड"
 )
 _QUESTION = re.compile(r"\?|\b(?:kya|kaise|kab|kahan|kitne|kitna|what|where|when|how|can i|should i|do i|is it|"
                        r"are there|zaroori|allowed|kyun|why)\b|क्या|कब|कहाँ|कैसे")
 _REPORT_POLICY = re.compile(r"kab tak|how long|kitne ghante|kitna time|turnaround|how many hours|kitne din")
 _BILLING_POLICY = re.compile(r"kaise|how|process|pre ?auth|cashless")
+_CANCEL_POLICY = re.compile(r"policy|charge|fee|refund|free|kitne\s+ghante|2\s+hour|नियम|नीति|शुल्क|फीस|फ़ीस")
 _BOOK_VERB = re.compile(r"\bbook\b|kar do|kardo|kar dijiye|kar dein|confirm|lock|fix kar|le lo|chahiye|"
                         r"rakh do|wala|vala|बुक|कर दो|कर दीजिए")
 
@@ -222,6 +223,9 @@ def _clause_intents(clause_norm: str, raw_clause: str) -> set[str]:
         found.add("POLICY_QUESTION")
     if "BILLING" in found and _BILLING_POLICY.search(clause_norm):
         found.discard("BILLING")
+        found.add("POLICY_QUESTION")
+    if "CANCEL" in found and _CANCEL_POLICY.search(clause_norm):
+        found.discard("CANCEL")
         found.add("POLICY_QUESTION")
     ops = found & _OPS
     if not ops:

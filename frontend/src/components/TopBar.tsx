@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { errorText, postJSON } from "@/lib/api";
-import { useWorkspace } from "@/lib/workspace";
-import { cx } from "./ui";
+import { fmtMs, latencyTone, latencyTotalMs, latestLatency, percentile, useWorkspace } from "@/lib/workspace";
+import { Pill, cx } from "./ui";
 
 export function TopBar() {
   const ws = useWorkspace();
@@ -79,6 +79,27 @@ export function TopBar() {
       </nav>
 
       <div className="ml-auto flex items-center gap-3">
+        {(() => {
+          const latest = latestLatency(ws.feed, ws.focusSessionId ?? ws.voiceSessionId);
+          const total = latencyTotalMs(latest);
+          const totals = ws.feed.latency
+            .map((m) => latencyTotalMs(m))
+            .filter((v): v is number => v !== null);
+          const p95 = percentile(totals, 95);
+          const tone = latencyTone(p95 ?? total);
+          return (
+            <Pill
+              tone={tone}
+              title="Live end-to-end latency vs 1,500 ms p95 budget"
+            >
+              <span className="tabular-nums">
+                Latency: {fmtMs(total)}
+                {p95 !== null ? ` (p95 ${fmtMs(p95)})` : ""}
+              </span>
+            </Pill>
+          );
+        })()}
+
         {ws.feedStatus !== "open" && (
           <span
             className={cx(

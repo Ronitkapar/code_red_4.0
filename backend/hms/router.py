@@ -74,6 +74,11 @@ async def reschedule_appointment(appointment_id: str, body: RescheduleIn):
     return await service.reschedule_appointment(appointment_id, **body.model_dump())
 
 
+@router.delete("/appointments/{appointment_id}")
+async def cancel_appointment(appointment_id: str, patient_id: str | None = None, reason: str | None = None):
+    return await service.cancel_appointment(appointment_id, patient_id=patient_id, reason=reason)
+
+
 @router.get("/queue")
 async def get_queue_status(appointment_id: str):
     return await service.get_queue_status(appointment_id)

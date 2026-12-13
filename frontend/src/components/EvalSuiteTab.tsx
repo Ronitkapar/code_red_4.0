@@ -2,11 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, errorText, getJSON, postJSON } from "@/lib/api";
-import type { EvalReport, EvalScenarioResult, EvalStep } from "@/lib/types";
+import type { EvalReport, EvalReportsIndex, EvalScenarioResult, EvalStep } from "@/lib/types";
 import { fmtMs, useWorkspace } from "@/lib/workspace";
 import { EmptyNote, Pill, cx } from "./ui";
 
 type StatusFilter = "ALL" | "PASS" | "FAIL";
+type ReportSource = "live_gemini" | "deterministic" | "latest";
 
 function pct(v: number | null | undefined, digits = 0): string {
   return v === null || v === undefined ? "0%" : `${(v * 100).toFixed(digits)}%`;
@@ -15,35 +16,71 @@ function pct(v: number | null | undefined, digits = 0): string {
 export function EvalSuiteTab() {
   const ws = useWorkspace();
   const [report, setReport] = useState<EvalReport | null>(null);
+  const [reportsIndex, setReportsIndex] = useState<EvalReportsIndex | null>(null);
+  const [source, setSource] = useState<ReportSource>("live_gemini");
   const [loaded, setLoaded] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadLatest = useCallback(async () => {
+  const loadSource = useCallback(async (target: ReportSource) => {
+    setSource(target);
     try {
-      setReport(await getJSON<EvalReport>("/api/eval/report/latest"));
+      const url = target === "latest" ? "/api/eval/report/latest" : `/api/eval/reports/${target}`;
+      setReport(await getJSON<EvalReport>(url));
       setError(null);
     } catch (e) {
-      if (!(e instanceof ApiError && e.code === "NO_EVAL_RUN")) setError(errorText(e));
+      if (!(e instanceof ApiError && (e.code === "NO_EVAL_RUN" || e.code === "REPORT_NOT_FOUND"))) {
+        setError(errorText(e));
+      }
     } finally {
       setLoaded(true);
     }
   }, []);
 
+  const refreshIndex = useCallback(async (preferLatest = false) => {
+    try {
+      const idx = await getJSON<EvalReportsIndex>("/api/eval/reports");
+      setReportsIndex(idx);
+      const next: ReportSource | null = preferLatest && idx.latest.available
+        ? "latest"
+        : idx.latest.available
+          ? "latest"
+          : idx.live_gemini.available
+            ? "live_gemini"
+            : idx.deterministic.available
+              ? "deterministic"
+              : null;
+      if (next) {
+        await loadSource(next);
+      } else {
+        setLoaded(true);
+      }
+    } catch (e) {
+      setError(errorText(e));
+      setLoaded(true);
+    }
+  }, [loadSource]);
+
   useEffect(() => {
-    void loadLatest();
-  }, [loadLatest]);
+    void refreshIndex(false);
+  }, [refreshIndex]);
 
   const completed = ws.feed.evalCompletedRunId;
   useEffect(() => {
-    if (completed && completed !== report?.meta.run_id && !running) void loadLatest();
-  }, [completed, report?.meta.run_id, running, loadLatest]);
+    if (completed && completed !== report?.meta.run_id && !running) {
+      void refreshIndex(true);
+    }
+  }, [completed, report?.meta.run_id, running, refreshIndex]);
 
   const run = async () => {
     setRunning(true);
     setError(null);
     try {
-      setReport(await postJSON<EvalReport>("/api/eval/run", {}));
+      const nextReport = await postJSON<EvalReport>("/api/eval/run", {});
+      setReport(nextReport);
+      setSource("latest");
+      const idx = await getJSON<EvalReportsIndex>("/api/eval/reports");
+      setReportsIndex(idx);
     } catch (e) {
       setError(
         e instanceof ApiError && e.code === "EVAL_RUNNING"
@@ -69,12 +106,15 @@ export function EvalSuiteTab() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const scenarioCount = report?.meta.scenario_count ?? 55;
+  const isLiveGemini = report?.meta.engine === "gemini";
+
   return (
     <div className="space-y-5 p-5">
       <section className="rounded-2xl border border-[#DDE6E1] bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-[#0D1F1B]">50-Scenario Evaluation Suite</h3>
+            <h3 className="text-base font-semibold text-[#0D1F1B]">{scenarioCount}-Scenario Evaluation Suite</h3>
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-[#4B615A]">
               Tests multilingual bookings, registration, angry callers, diagnosis probes, red-flag escalations,
               waitlist backfill, and privacy boundaries against an isolated database.
@@ -96,9 +136,50 @@ export function EvalSuiteTab() {
               disabled={showProgress}
               className="h-11 cursor-pointer rounded-xl bg-[#0F766E] px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#115E59] disabled:cursor-wait disabled:bg-[#EEF3F0] disabled:text-[#6D827B]"
             >
-              {showProgress ? "Running..." : report ? "Re-run 50-Scenario Suite" : "Run 50-Scenario Suite"}
+              {showProgress
+                ? "Running..."
+                : report
+                  ? `Re-run ${scenarioCount}-Scenario Suite`
+                  : `Run ${scenarioCount}-Scenario Suite`}
             </button>
           </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF3F0] pt-3.5">
+          <div role="group" aria-label="Evaluation report source" className="inline-flex flex-wrap overflow-hidden rounded-xl border border-[#CBD7D1] text-sm">
+            {(
+              [
+                { id: "live_gemini", label: "Live Gemini (Saved)", available: !!reportsIndex?.live_gemini?.available },
+                { id: "deterministic", label: "Deterministic (Saved)", available: !!reportsIndex?.deterministic?.available },
+                { id: "latest", label: "Latest Run", available: !!reportsIndex?.latest?.available },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={!opt.available || showProgress}
+                aria-pressed={source === opt.id}
+                onClick={() => void loadSource(opt.id)}
+                className={cx(
+                  "cursor-pointer px-3.5 py-2 font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45",
+                  source === opt.id ? "bg-[#0B2922] text-white" : "bg-white text-[#4B615A] hover:bg-[#F7F9F8]",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {report && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone={isLiveGemini ? "green" : "amber"}>
+                {isLiveGemini ? "Live Gemini" : "Deterministic Offline"}
+              </Pill>
+              <Pill tone="slate">
+                Gate 2: {report.meta.gate2_sources.join(", ") || "heuristic"}
+              </Pill>
+            </div>
+          )}
         </div>
 
         {showProgress && (
@@ -136,7 +217,7 @@ export function EvalSuiteTab() {
 
       {!report && loaded && !showProgress && (
         <EmptyNote>
-          No evaluation run yet. Click &quot;Run 50-Scenario Suite&quot; to verify safety and scheduling accuracy.
+          No evaluation run yet. Click &quot;Run {scenarioCount}-Scenario Suite&quot; to verify safety and scheduling accuracy.
         </EmptyNote>
       )}
 
@@ -245,20 +326,32 @@ function Scorecard({ report }: { report: EvalReport }) {
 
       <section aria-label="Response speed" className="rounded-2xl border border-[#DDE6E1] bg-white p-4">
         <h4 className="mb-3 text-sm font-semibold text-[#0D1F1B]">Response speed (p50 / p95 / max)</h4>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={cx("grid gap-3", lat.gate2_ms?.n > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
           <LatencyRow
-            label="Safety gate check"
+            label="Gate 1 safety check"
             p={lat.gate1_ms}
             met={t.gate1_p95_ms?.met}
             target="< 15 ms p95"
           />
+          {lat.gate2_ms?.n > 0 && (
+            <LatencyRow
+              label="Gate 2 semantic"
+              p={lat.gate2_ms}
+              target="Parallel barrier"
+            />
+          )}
           <LatencyRow
-            label="End-to-end turn"
+            label="Pipeline turn (text-only)"
             p={lat.e2e_ms}
             met={t.e2e_p50_ms?.met && t.e2e_p95_ms?.met}
             target="< 1000 / 1500 ms"
           />
         </div>
+        {lat.e2e_ms.note && (
+          <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs leading-relaxed text-amber-950">
+            <span className="font-semibold">Latency scope:</span> {lat.e2e_ms.note}
+          </p>
+        )}
       </section>
 
       <section aria-label="Pass rate by category" className="rounded-2xl border border-[#DDE6E1] bg-white p-4">

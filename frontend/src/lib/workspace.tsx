@@ -9,10 +9,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { WS_BASE, getJSON } from "./api";
 import type {
+  AdminKpis,
   Citation,
   DemoScript,
   Escalation,
   EvalProgress,
+  HealthResponse,
   JourneyState,
   LatencyMetric,
   OpdSnapshot,
@@ -246,6 +248,8 @@ export interface Workspace {
   feedStatus: FeedStatus;
   opd: OpdSnapshot | null;
   opdError: string | null;
+  kpis: AdminKpis | null;
+  sarvamSttEnabled: boolean;
   refreshOpd(): void;
   script: DemoScript | null;
   scriptError: string | null;
@@ -272,6 +276,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("connecting");
   const [opd, setOpd] = useState<OpdSnapshot | null>(null);
   const [opdError, setOpdError] = useState<string | null>(null);
+  const [kpis, setKpis] = useState<AdminKpis | null>(null);
+  const [sarvamSttEnabled, setSarvamSttEnabled] = useState(false);
   const [script, setScript] = useState<DemoScript | null>(null);
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
@@ -346,7 +352,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // ---- OPD snapshot: refetch (debounced) whenever the feed says something changed
+  // ---- backend health / STT capability (retry until backend is up)
+  useEffect(() => {
+    let cancelled = false;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const loadHealth = () =>
+      getJSON<HealthResponse>("/health")
+        .then((h) => {
+          if (!cancelled) setSarvamSttEnabled(!!h.sarvam_stt_enabled);
+        })
+        .catch(() => {
+          if (!cancelled) t = setTimeout(loadHealth, 3000);
+        });
+    loadHealth();
+    return () => {
+      cancelled = true;
+      if (t) clearTimeout(t);
+    };
+  }, []);
+
+  // ---- OPD snapshot + KPIs: refetch (debounced) whenever the feed says something changed
   const inflight = useRef(false);
   const again = useRef(false);
   const fetchOpd = useCallback(() => {
@@ -355,12 +380,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     inflight.current = true;
-    getJSON<OpdSnapshot>("/api/admin/opd")
-      .then((o) => {
-        setOpd(o);
-        setOpdError(null);
+    Promise.allSettled([getJSON<OpdSnapshot>("/api/admin/opd"), getJSON<AdminKpis>("/api/admin/kpis")])
+      .then(([opdRes, kpiRes]) => {
+        if (opdRes.status === "fulfilled") {
+          setOpd(opdRes.value);
+          setOpdError(null);
+        } else {
+          setOpdError((opdRes.reason as Error)?.message ?? "OPD fetch failed");
+        }
+        if (kpiRes.status === "fulfilled") {
+          setKpis(kpiRes.value);
+        }
       })
-      .catch((e: Error) => setOpdError(e.message))
       .finally(() => {
         inflight.current = false;
         if (again.current) {
@@ -384,11 +415,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Workspace>(
     () => ({
-      feed, feedStatus, opd, opdError, refreshOpd: () => setManualTick((n) => n + 1), script, scriptError,
-      activeProfileId, setActiveProfileId, voiceSessionId, setVoiceSessionId, waPatientId, setWaPatientId,
-      focusSessionId, setFocusSessionId,
+      feed, feedStatus, opd, opdError, kpis, sarvamSttEnabled, refreshOpd: () => setManualTick((n) => n + 1),
+      script, scriptError, activeProfileId, setActiveProfileId, voiceSessionId, setVoiceSessionId,
+      waPatientId, setWaPatientId, focusSessionId, setFocusSessionId,
     }),
-    [feed, feedStatus, opd, opdError, script, scriptError, activeProfileId, voiceSessionId, waPatientId, focusSessionId],
+    [feed, feedStatus, opd, opdError, kpis, sarvamSttEnabled, script, scriptError, activeProfileId, voiceSessionId, waPatientId, focusSessionId],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -404,6 +435,26 @@ export function percentile(values: number[], p: number): number | null {
 export function fmtMs(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";
   return v < 10 ? `${v.toFixed(2)} ms` : `${Math.round(v)} ms`;
+}
+
+export function latencyTotalMs(m: LatencyMetric | null | undefined): number | null {
+  if (!m) return null;
+  const v = m.total_e2e_ms ?? m.total_ms ?? m.pipeline_ms;
+  return typeof v === "number" && !Number.isNaN(v) ? v : null;
+}
+
+export function latencyTone(ms: number | null | undefined): "slate" | "green" | "amber" | "red" {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return "slate";
+  if (ms < 1000) return "green";
+  if (ms <= 1500) return "amber";
+  return "red";
+}
+
+export function latestLatency(feed: FeedState, sessionId?: string | null): LatencyMetric | null {
+  if (sessionId && feed.sessions[sessionId]?.latency) {
+    return feed.sessions[sessionId].latency;
+  }
+  return feed.latency.length ? feed.latency[feed.latency.length - 1] : null;
 }
 
 export function fmtTime(iso: string | null | undefined): string {

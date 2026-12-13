@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS journey_sessions (
     last_channel            TEXT,
     escalation_status       TEXT NOT NULL DEFAULT 'NONE',
     low_confidence_streak   INTEGER NOT NULL DEFAULT 0,
+    phi_verified            INTEGER NOT NULL DEFAULT 0,
     updated_at              TEXT NOT NULL
 );
 
@@ -133,7 +134,8 @@ CREATE TABLE IF NOT EXISTS escalations (
     summary       TEXT NOT NULL,
     entities_json TEXT NOT NULL DEFAULT '{}',
     status        TEXT NOT NULL DEFAULT 'OPEN',     -- OPEN | TAKEN_OVER | RESOLVED
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    resolved_at   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -213,6 +215,12 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     for stmt in SCHEMA.split(";"):
         if stmt.strip():
             await conn.execute(stmt)
+    cols = {r["name"] for r in await fetch_all(conn, "PRAGMA table_info(escalations)")}
+    if "resolved_at" not in cols:
+        await conn.execute("ALTER TABLE escalations ADD COLUMN resolved_at TEXT")
+    sess_cols = {r["name"] for r in await fetch_all(conn, "PRAGMA table_info(journey_sessions)")}
+    if "phi_verified" not in sess_cols:
+        await conn.execute("ALTER TABLE journey_sessions ADD COLUMN phi_verified INTEGER NOT NULL DEFAULT 0")
     for trigger in TRIGGERS:
         await conn.execute(trigger)
 

@@ -10,6 +10,10 @@ const BUTTON_ACTIONS: Record<string, WaAction> = {
   confirm: "CONFIRM_VISIT",
   reschedule: "REQUEST_RESCHEDULE",
   accept_offer: "ACCEPT_WAITLIST_OFFER",
+  cancel: "CANCEL_APPOINTMENT",
+  decline_offer: "DECLINE_WAITLIST_OFFER",
+  book_followup: "BOOK_FOLLOWUP",
+  rebook: "BOOK_FOLLOWUP",
 };
 
 export function WhatsAppPane() {
@@ -167,9 +171,15 @@ export function WhatsAppPane() {
                 const action = BUTTON_ACTIONS[b.id];
                 if (!action) return;
                 const p = b.payload ?? {};
+                const payload =
+                  action === "ACCEPT_WAITLIST_OFFER" || action === "DECLINE_WAITLIST_OFFER"
+                    ? { waitlist_id: p.waitlist_id }
+                    : action === "BOOK_FOLLOWUP"
+                      ? { lab_report_ids: p.lab_report_ids }
+                      : undefined;
                 act(action, `${m.id}:${b.id}`, {
                   appointment_id: typeof p.appointment_id === "string" ? p.appointment_id : undefined,
-                  payload: action === "ACCEPT_WAITLIST_OFFER" ? { waitlist_id: p.waitlist_id } : undefined,
+                  payload,
                 });
               }}
             />

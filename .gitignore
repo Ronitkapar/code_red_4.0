@@ -22,3 +22,5 @@ next-env.d.ts
 
 # Generated eval reports (python3 -m eval.runner)
 backend/data/eval_report*.json
+!backend/data/eval_report_deterministic.json
+!backend/data/eval_report_live_gemini.json

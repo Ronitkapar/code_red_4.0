@@ -12,6 +12,9 @@ const KEY_LABELS: Record<string, string> = {
   department: "Department",
   relation: "Caller relation",
   urgency: "Urgency",
+  caller_phone: "Caller phone",
+  language: "Language",
+  matched: "Matched trigger",
 };
 
 function humanizeKey(key: string): string {
@@ -20,26 +23,69 @@ function humanizeKey(key: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : key;
 }
 
-/** CRITICAL / HIGH warm-handoff card: 3-line summary, extracted details, urgency, and Take Over. */
+function flattenEntities(obj: Record<string, unknown>, prefix = ""): { key: string; label: string; value: string }[] {
+  const out: { key: string; label: string; value: string }[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.startsWith("_") || v === null || v === undefined || v === "") continue;
+    const fullKey = prefix ? `${prefix}.${k}` : k;
+    const label = prefix ? `${humanizeKey(prefix)} ${humanizeKey(k).toLowerCase()}` : humanizeKey(k);
+    if (Array.isArray(v)) {
+      if (!v.length) continue;
+      const rendered = v
+        .map((item) =>
+          item && typeof item === "object"
+            ? flattenEntities(item as Record<string, unknown>)
+                .map((x) => `${x.label}: ${x.value}`)
+                .join(", ")
+            : String(item),
+        )
+        .filter(Boolean)
+        .join(", ");
+      if (rendered) out.push({ key: fullKey, label, value: rendered });
+    } else if (typeof v === "object") {
+      out.push(...flattenEntities(v as Record<string, unknown>, k));
+    } else {
+      out.push({ key: fullKey, label, value: String(v) });
+    }
+  }
+  return out;
+}
+
+/** CRITICAL / HIGH warm-handoff card: 3-line summary, extracted details, urgency, Take Over & Resolve. */
 export function HandoffCard({ esc, label }: { esc: Escalation; label?: string | null }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"takeover" | "resolve" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const open = esc.status === "OPEN";
+  const takenOver = esc.status === "TAKEN_OVER";
+  const resolved = esc.status === "RESOLVED";
   const critical = esc.urgency === "CRITICAL";
   const lines = esc.summary.split("\n").filter(Boolean);
-  const entities = Object.entries(esc.entities ?? {}).filter(
-    ([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length),
-  );
+  const entityPills = flattenEntities(esc.entities ?? {});
 
   const takeOver = async () => {
-    setBusy(true);
+    setBusy("takeover");
     setErr(null);
     try {
       await postJSON(`/api/admin/escalations/${encodeURIComponent(esc.id)}/takeover`, { staff: "nurse_station" });
     } catch (e) {
       setErr(errorText(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+
+  const resolveHandoff = async () => {
+    setBusy("resolve");
+    setErr(null);
+    try {
+      await postJSON(`/api/admin/escalations/${encodeURIComponent(esc.id)}/resolve`, {
+        staff: "nurse_station",
+        return_to_ai: true,
+      });
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -74,32 +120,45 @@ export function HandoffCard({ esc, label }: { esc: Escalation; label?: string | 
         ))}
       </ol>
 
-      {entities.length > 0 && (
-        <dl className="mb-4 flex flex-wrap gap-x-6 gap-y-2 border-y border-black/10 py-3 text-sm">
-          {entities.map(([k, v]) => (
-            <div key={k} className="flex items-center gap-1.5">
-              <dt className="font-medium text-[#4B615A]">{humanizeKey(k)}:</dt>
-              <dd className="font-semibold text-[#0D1F1B]">
-                {typeof v === "string" ? v : JSON.stringify(v)}
-              </dd>
-            </div>
+      {entityPills.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-2 border-y border-black/10 py-3 text-sm">
+          {entityPills.map((item) => (
+            <span
+              key={item.key}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDE6E1] bg-white px-2.5 py-1 text-sm"
+            >
+              <span className="font-medium text-[#4B615A]">{item.label}:</span>
+              <span className="font-semibold text-[#0D1F1B]">{item.value}</span>
+            </span>
           ))}
-        </dl>
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        {open ? (
+        {open && (
           <button
             type="button"
             onClick={takeOver}
-            disabled={busy}
+            disabled={busy !== null}
             className="h-11 cursor-pointer rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {busy ? "Connecting..." : "Take Over Call"}
+            {busy === "takeover" ? "Connecting..." : "Take Over Call"}
           </button>
-        ) : (
+        )}
+        {takenOver && <Pill tone="amber">Nurse connected, AI paused</Pill>}
+        {(open || takenOver) && (
+          <button
+            type="button"
+            onClick={resolveHandoff}
+            disabled={busy !== null}
+            className="h-11 cursor-pointer rounded-xl border border-[#CBD7D1] bg-white px-4 text-sm font-semibold text-[#0B2922] transition-colors duration-200 hover:bg-[#EEF3F0] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy === "resolve" ? "Resolving..." : "Resolve & Return to AI"}
+          </button>
+        )}
+        {resolved && (
           <Pill tone="green">
-            {esc.status === "TAKEN_OVER" ? "Nurse connected, AI paused" : esc.status}
+            Resolved, returned to AI{esc.resolved_at ? ` · ${fmtTime(esc.resolved_at)}` : ""}
           </Pill>
         )}
       </div>

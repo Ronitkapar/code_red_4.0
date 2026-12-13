@@ -18,14 +18,15 @@ RAMESH = "+919845099887"
 ANITA = "+919845011223"
 URGENT = "+919845077777"
 SCENE1 = [
-    "Hello, mujhe kal subah Dr. Sharma ke paas cardiology appointment chahiye.",
-    "Mera naam Ramesh Verma hai, umar 46, Star Health TPA.",
-    "Actually 9:30 nahi, 11:30 ke baad koi slot hai?",
-    "Haan, 11:30 book kar do.",
+    "Hello? Haan ji, mujhe na kal subah Dr. Sharma ke paas cardiology ka appointment chahiye tha.",
+    "Achha ji, mera naam Ramesh Verma hai, umar 46 saal, aur insurance mein Star Health TPA hai.",
+    "Arre rukiye, 9:30 nahi ho payega — 11:30 ke baad koi slot hai kya?",
+    "Haan, perfect! 11:30 book kar dijiye please.",
 ]
-SCENE2 = ("Hi, mera kal 10 baje ka appointment shift karna hai 4 baje, aur lipid test ke liye fasting "
-          "zaroori hai kya? Mera report ready hai?")
-SCENE3 = "Doctor se jaldi baat karni hai, mere papa ke seene mein bahut bharipan hai aur paseena aa raha hai."
+SCENE2 = ("Hi, main Anita bol rahi hoon — mujhe kal 10 baje wala appointment 4 baje shift karna hai, "
+          "aur haan, lipid test ke liye fasting zaroori hai kya? Mera report ready hai?")
+SCENE3 = ("Hello?! Please jaldi doctor se baat karwaiye — mere papa ke seene mein bahut bharipan lag raha hai "
+          "aur unhe paseena bhi aa raha hai!")
 RAW_DIGITS = ("9845099887", "9845011223", "9845022334", "9845033445", "9845044556", "9845077777")
 
 

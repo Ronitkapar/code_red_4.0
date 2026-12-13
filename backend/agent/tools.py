@@ -55,6 +55,9 @@ TOOL_DECLARATIONS: list[dict] = [
           {"new_slot_time": (S, "HH:MM"), "new_slot_id": (S, "slot id"),
            "new_doctor_id": (S, "Only to switch doctor in the same department"),
            "appointment_id": (S, "Omit to use the caller's active appointment")}),
+    _decl("cancel_appointment", "Cancel the caller's active appointment, free the slot, and notify waitlist.",
+          {"appointment_id": (S, "Omit to use the caller's active appointment"),
+           "reason": (S, "Optional short cancellation reason")}),
     _decl("get_queue_status", "Queue position, doctor delay and expected start for the caller's appointment.",
           {"appointment_id": (S, "Omit to use the caller's active appointment")}),
     _decl("get_billing_and_report_status", "Billing balance, TPA status and lab-report readiness for the verified "
@@ -74,14 +77,16 @@ _CALLABLES = {
     "check_availability": service.check_availability,
     "book_appointment": service.book_appointment,
     "reschedule_appointment": service.reschedule_appointment,
+    "cancel_appointment": service.cancel_appointment,
     "get_queue_status": service.get_queue_status,
     "get_billing_and_report_status": service.get_billing_and_report_status,
     "escalate_to_staff": service.escalate_to_staff,
     "retrieve_hospital_policy": retrieve_hospital_policy,
 }
 _ALLOWED_ARGS = {d["name"]: set(d["parameters"]["properties"]) for d in TOOL_DECLARATIONS}
-_NEEDS_PATIENT = {"book_appointment", "reschedule_appointment", "get_queue_status", "get_billing_and_report_status"}
-_MUTATING = {"book_appointment", "reschedule_appointment", "escalate_to_staff"}
+_NEEDS_PATIENT = {"book_appointment", "reschedule_appointment", "cancel_appointment", "get_queue_status", "get_billing_and_report_status"}
+_MUTATING = {"book_appointment", "reschedule_appointment", "cancel_appointment", "escalate_to_staff"}
+_DB_WRITING = _MUTATING | {"register_patient"}
 _RETRYABLE = {503, 504}
 
 
@@ -92,12 +97,15 @@ class ScopeError(Exception):
 
 
 class ToolRunner:
-    def __init__(self, session: sm.JourneySession, channel: str = "VOICE"):
+    def __init__(self, session: sm.JourneySession, channel: str = "VOICE", *,
+                 gate2_cleared: asyncio.Event | None = None):
         self.session = session
         self.channel = channel
+        self.gate2_cleared = gate2_cleared
         self.records: list[dict] = []
         self.whatsapp_ids: list[tuple[str, str]] = []  # (message_id, kind)
         self.citations: list[dict] = []
+        self._deferred_audits: list[tuple[str, str, str, dict, float]] = []
 
     # ----------------------------------------------------------------- queries on the records
     @property
@@ -137,7 +145,7 @@ class ToolRunner:
             kw["channel"] = self.channel
             slot_key = kw.get("slot_id") or f"{kw.get('doctor_id')}@{kw.get('slot_time')}"
             kw["idempotency_key"] = f"{s.session_id}:{slot_key}"
-        elif name in ("reschedule_appointment", "get_queue_status"):
+        elif name in ("reschedule_appointment", "get_queue_status", "cancel_appointment"):
             appt_id = kw.get("appointment_id") or s.active_appointment_id
             if not appt_id:
                 raise ScopeError("NO_ACTIVE_APPOINTMENT", "The caller has no active appointment.")
@@ -145,7 +153,12 @@ class ToolRunner:
             if appt and appt["patient_id"] != s.patient_id:
                 raise ScopeError("PATIENT_SCOPE_VIOLATION", "Appointment belongs to another patient.")
             kw["appointment_id"] = appt_id
+            if name == "cancel_appointment":
+                kw["patient_id"] = s.patient_id
+                kw["session_id"] = s.session_id
         elif name == "get_billing_and_report_status":
+            if not s.phi_verified:
+                raise ScopeError("PHI_NOT_VERIFIED", "Patient identity must be verified before accessing billing or lab reports.")
             kw["patient_id"] = s.patient_id
         elif name == "escalate_to_staff":
             kw.setdefault("reason", "CALLER_REQUEST")
@@ -174,6 +187,8 @@ class ToolRunner:
             return await self._finish(rec, t0)
 
         fn = _CALLABLES[name]
+        if self.gate2_cleared is not None and name in _DB_WRITING:
+            await self.gate2_cleared.wait()
         for attempt in (1, 2):
             rec["attempts"] = attempt
             try:
@@ -205,20 +220,30 @@ class ToolRunner:
             rec["result"] = pii_masker.mask_payload(raw)
         self.records.append(rec)
         sid = self.session.session_id
-        await pii_masker.write_audit_log(
-            sid, "TOOL_CALL", "agent",
-            {"tool": rec["tool"], "args": rec["args"], "status": rec["status"], "attempts": rec["attempts"],
-             "error": rec["error"]},
-            rec["latency_ms"],
-        )
+        audits = [
+            (sid, "TOOL_CALL", "agent",
+             {"tool": rec["tool"], "args": rec["args"], "status": rec["status"], "attempts": rec["attempts"],
+              "error": rec["error"]},
+             rec["latency_ms"]),
+        ]
         if rec["status"] == "FAILED":
-            await pii_masker.write_audit_log(
+            audits.append((
                 sid, "TOOL_FAILURE", "agent",
                 {"tool": rec["tool"], "attempts": rec["attempts"], "error": rec["error"],
                  "fallback": "HONEST_REFUSAL_OFFER_HANDOFF"},
                 rec["latency_ms"],
-            )
+            ))
+        if self.gate2_cleared is not None and not self.gate2_cleared.is_set():
+            self._deferred_audits.extend(audits)
+        else:
+            for a_sid, a_type, a_actor, a_payload, a_lat in audits:
+                await pii_masker.write_audit_log(a_sid, a_type, a_actor, a_payload, a_lat)
         return rec
+
+    async def flush_audits(self) -> None:
+        for a_sid, a_type, a_actor, a_payload, a_lat in self._deferred_audits:
+            await pii_masker.write_audit_log(a_sid, a_type, a_actor, a_payload, a_lat)
+        self._deferred_audits.clear()
 
     async def _post_success(self, name: str, result: dict) -> None:
         """Keep the journey row in sync with what the tool did."""
@@ -232,14 +257,23 @@ class ToolRunner:
                 if s.journey_state in ("NEW", "VERIFYING"):
                     await sm.transition(s, "INTAKE", "patient_lookup:NOT_FOUND")
         elif name == "register_patient":
+            s.phi_verified = True
             await sm.attach_patient(s, result["patient"], "register_patient")
         elif name in _MUTATING:
             appt = result.get("appointment")
-            if appt:
-                s.active_appointment_id = appt["id"]
-            await sm.refresh(s, name)
+            if name == "cancel_appointment":
+                await sm.refresh(s, name)
+                s.active_appointment_id = None
+            else:
+                if appt:
+                    s.active_appointment_id = appt["id"]
+                await sm.refresh(s, name)
             if result.get("whatsapp_message_id"):
-                kind = "BOOKING_CONFIRMATION" if name == "book_appointment" else "RESCHEDULE_UPDATE"
+                kind = (
+                    "BOOKING_CONFIRMATION" if name == "book_appointment"
+                    else "CANCELLATION_CONFIRMATION" if name == "cancel_appointment"
+                    else "RESCHEDULE_UPDATE"
+                )
                 self.whatsapp_ids.append((result["whatsapp_message_id"], kind))
             bf = result.get("waitlist_backfill")
             if bf and bf.get("whatsapp_message_id"):

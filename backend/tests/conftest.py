@@ -15,6 +15,7 @@ def offline_llm(monkeypatch):
 
     monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     monkeypatch.setattr(config, "SARVAM_API_KEY", "")
+    monkeypatch.setattr(config, "HYBRID_FAST_PATH", False)
 
 
 @pytest.fixture

@@ -18,6 +18,7 @@ export interface VoiceCallEvents {
   onStatus(status: CallStatus, detail?: string): void;
   onSpeaking(turnId: string | null): void;
   onLocalBargeIn?(info: { turnId: string; spokenChars: number; playedMs: number }): void;
+  onPlaybackBlocked?(reason: string): void;
 }
 
 interface Cue {
@@ -51,6 +52,8 @@ export class VoiceCallClient {
   private turn: TurnPlayback | null = null;
   private gen = 0; // invalidates callbacks of stopped utterances / audio / timers
   private audio: HTMLAudioElement | null = null;
+  private audioCtx: AudioContext | null = null;
+  private audioSource: AudioBufferSourceNode | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -68,6 +71,20 @@ export class VoiceCallClient {
 
   get isOpen(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** Call synchronously inside user click/submit handlers so Chrome/Safari keep Web Audio unlocked. */
+  unlockAudio(): void {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+    const Ctor = w.AudioContext ?? w.webkitAudioContext;
+    if (!Ctor) return;
+    if (!this.audioCtx || this.audioCtx.state === "closed") {
+      this.audioCtx = new Ctor();
+    }
+    if (this.audioCtx.state === "suspended") {
+      this.audioCtx.resume().catch(() => undefined);
+    }
   }
 
   connect(sessionId: string, callerPhone: string | null, language: string | null): void {
@@ -108,6 +125,20 @@ export class VoiceCallClient {
     if (!this.isOpen || !text.trim()) return false;
     if (this.speakingTurn) this.interrupt();
     this.send({ type: "final_transcript", text: text.trim(), confidence, stt_ms: sttMs });
+    return true;
+  }
+
+  /** Stream one base64-encoded audio chunk for server-side Sarvam STT. */
+  sendAudioChunk(base64Data: string, mime?: string): boolean {
+    if (!this.isOpen || !base64Data) return false;
+    this.send({ type: "audio_chunk", data: base64Data, ...(mime ? { mime } : {}) });
+    return true;
+  }
+
+  /** Signal end of the spoken utterance so the server runs Sarvam STT. */
+  sendAudioEnd(): boolean {
+    if (!this.isOpen) return false;
+    this.send({ type: "audio_end" });
     return true;
   }
 
@@ -249,7 +280,7 @@ export class VoiceCallClient {
     this.watchdog = setTimeout(done, cue.durationMs * 2.5 + 2000);
 
     if (this.muted) return this.playTimer(cue, done);
-    if (cue.audioB64) return this.playAudio(cue, gen, done);
+    if (cue.audioB64) return this.playAudio(cue, gen, t, done);
     if (speechSynthesisSupported()) return this.playSpeech(cue, gen, t, done);
     this.playTimer(cue, done);
   }
@@ -258,12 +289,61 @@ export class VoiceCallClient {
     this.timer = setTimeout(done, cue.durationMs);
   }
 
-  private playAudio(cue: Cue, gen: number, done: () => void): void {
+  private playAudio(cue: Cue, gen: number, t: TurnPlayback, done: () => void): void {
+    const b64 = cue.audioB64;
+    if (!b64) {
+      this.playTimer(cue, done);
+      return;
+    }
+    const ctx = this.audioCtx;
+    if (ctx && ctx.state !== "closed") {
+      const startWebAudio = async () => {
+        if (ctx.state === "suspended") await ctx.resume();
+        const audioData = base64ToArrayBuffer(b64);
+        const buffer = await ctx.decodeAudioData(audioData);
+        if (gen !== this.gen) return;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        this.audioSource = src;
+        t.cueStartedAt = performance.now();
+        src.onended = () => {
+          if (this.audioSource === src) this.audioSource = null;
+          done();
+        };
+        src.start(0);
+      };
+      startWebAudio().catch(() => {
+        if (gen === this.gen) this.playAudioElement(cue, gen, t, done);
+      });
+      return;
+    }
+    this.playAudioElement(cue, gen, t, done);
+  }
+
+  private playAudioElement(cue: Cue, gen: number, t: TurnPlayback, done: () => void): void {
     const audio = new Audio(`data:${cue.mime ?? "audio/wav"};base64,${cue.audioB64}`);
     this.audio = audio;
     audio.onended = done;
-    audio.onerror = () => gen === this.gen && this.playTimer(cue, done);
-    audio.play().catch(() => gen === this.gen && this.playTimer(cue, done)); // autoplay blocked -> silent timing
+    audio.onerror = () => gen === this.gen && this.fallbackOrTimer(cue, gen, t, done);
+    audio
+      .play()
+      .then(() => {
+        if (gen === this.gen) t.cueStartedAt = performance.now();
+      })
+      .catch(() => {
+        if (gen !== this.gen) return;
+        this.events.onPlaybackBlocked?.("Browser blocked audio autoplay — click anywhere or unmute to hear AI voice.");
+        this.fallbackOrTimer(cue, gen, t, done);
+      });
+  }
+
+  private fallbackOrTimer(cue: Cue, gen: number, t: TurnPlayback, done: () => void): void {
+    if (speechSynthesisSupported()) {
+      this.playSpeech(cue, gen, t, done);
+    } else {
+      this.playTimer(cue, done);
+    }
   }
 
   private playSpeech(cue: Cue, gen: number, t: TurnPlayback, done: () => void): void {
@@ -288,9 +368,21 @@ export class VoiceCallClient {
   private stopPlayback(): void {
     this.gen += 1;
     this.clearTimers();
+    if (this.audioSource) {
+      this.audioSource.onended = null;
+      try {
+        this.audioSource.stop();
+      } catch {
+        /* ignore */
+      }
+      this.audioSource.disconnect();
+      this.audioSource = null;
+    }
     if (this.audio) {
       this.audio.onended = null;
+      this.audio.onerror = null;
       this.audio.pause();
+      this.audio.src = "";
       this.audio = null;
     }
     if (speechSynthesisSupported()) window.speechSynthesis.cancel();
@@ -315,6 +407,192 @@ export class VoiceCallClient {
   private setStatus(s: CallStatus, detail?: string): void {
     this.status = s;
     this.events.onStatus(s, detail);
+  }
+}
+
+export function mediaRecorderSupported(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof MediaRecorder !== "undefined" &&
+    !!navigator.mediaDevices?.getUserMedia
+  );
+}
+
+export function pickRecorderMime(): string | undefined {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return undefined;
+  }
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m));
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const ab = new ArrayBuffer(bin.length);
+  const bytes = new Uint8Array(ab);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return ab;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const chunks: string[] = [];
+  for (let i = 0; i < buf.length; i += 8192) {
+    chunks.push(String.fromCharCode(...buf.subarray(i, i + 8192)));
+  }
+  return btoa(chunks.join(""));
+}
+
+export interface UtteranceRecorderHandlers {
+  onStateChange(recording: boolean): void;
+  onSending?(sending: boolean): void;
+  onError(reason: string): void;
+  onStream?(stream: MediaStream | null): void;
+}
+
+/**
+ * Captures microphone audio via MediaRecorder and streams audio_chunk + audio_end frames
+ * over VoiceCallClient for server-side Sarvam STT.
+ */
+export class UtteranceRecorder {
+  private recorder: MediaRecorder | null = null;
+  private stream: MediaStream | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private totalBytes = 0;
+  private sentAny = false;
+  private cancelled = false;
+
+  constructor(
+    private client: VoiceCallClient,
+    private handlers: UtteranceRecorderHandlers,
+    private maxAudioBytes = 2_000_000,
+  ) {}
+
+  get active(): boolean {
+    return this.recorder !== null && this.recorder.state !== "inactive";
+  }
+
+  async start(): Promise<boolean> {
+    if (!mediaRecorderSupported()) {
+      this.handlers.onError("MEDIA_RECORDER_UNSUPPORTED");
+      return false;
+    }
+    if (!this.client.isOpen) {
+      this.handlers.onError("CALL_NOT_CONNECTED");
+      return false;
+    }
+    this.cancel();
+    if (this.client.speakingTurn) this.client.interrupt();
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch {
+      this.handlers.onError("MIC_PERMISSION_DENIED");
+      return false;
+    }
+
+    const mime = pickRecorderMime();
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      this.handlers.onError("MEDIA_RECORDER_INIT_FAILED");
+      return false;
+    }
+
+    this.stream = stream;
+    this.recorder = rec;
+    this.queue = Promise.resolve();
+    this.totalBytes = 0;
+    this.sentAny = false;
+    this.cancelled = false;
+    this.handlers.onStream?.(stream);
+    this.handlers.onStateChange(true);
+
+    const outMime = rec.mimeType || mime || "audio/webm";
+    rec.ondataavailable = (ev) => {
+      if (this.cancelled || ev.data.size === 0) return;
+      const chunk = ev.data;
+      this.queue = this.queue.then(async () => {
+        if (this.cancelled) return;
+        if (this.totalBytes + chunk.size > this.maxAudioBytes) {
+          this.cancelled = true;
+          this.handlers.onError("AUDIO_TOO_LARGE");
+          if (rec.state !== "inactive") {
+            try {
+              rec.stop();
+            } catch {
+              /* ignore */
+            }
+          }
+          return;
+        }
+        this.totalBytes += chunk.size;
+        const b64 = await blobToBase64(chunk);
+        if (!this.cancelled && this.client.sendAudioChunk(b64, outMime)) {
+          this.sentAny = true;
+        }
+      });
+    };
+
+    rec.onerror = () => {
+      this.cancelled = true;
+      this.handlers.onError("MEDIA_RECORDER_ERROR");
+      this.cleanupStream();
+      this.handlers.onStateChange(false);
+    };
+
+    rec.onstop = async () => {
+      await this.queue;
+      this.cleanupStream();
+      this.handlers.onStateChange(false);
+      if (!this.cancelled && this.sentAny) {
+        this.handlers.onSending?.(true);
+        this.client.sendAudioEnd();
+      }
+    };
+
+    rec.start(250);
+    return true;
+  }
+
+  stop(): void {
+    if (this.recorder && this.recorder.state !== "inactive") {
+      try {
+        this.recorder.stop();
+      } catch {
+        this.cleanupStream();
+        this.handlers.onStateChange(false);
+      }
+    }
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    if (this.recorder && this.recorder.state !== "inactive") {
+      try {
+        this.recorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.cleanupStream();
+    this.handlers.onStateChange(false);
+  }
+
+  private cleanupStream(): void {
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+      this.handlers.onStream?.(null);
+    }
+    this.recorder = null;
   }
 }
 

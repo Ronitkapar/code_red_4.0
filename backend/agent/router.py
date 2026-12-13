@@ -24,7 +24,15 @@ class ChatTurnIn(BaseModel):
 
 
 class WhatsAppActionIn(BaseModel):
-    action: Literal["CONFIRM_VISIT", "REQUEST_RESCHEDULE", "UPLOAD_REPORT", "ACCEPT_WAITLIST_OFFER"]
+    action: Literal[
+        "CONFIRM_VISIT",
+        "REQUEST_RESCHEDULE",
+        "UPLOAD_REPORT",
+        "ACCEPT_WAITLIST_OFFER",
+        "CANCEL_APPOINTMENT",
+        "DECLINE_WAITLIST_OFFER",
+        "BOOK_FOLLOWUP",
+    ]
     patient_id: str | None = None
     session_id: str | None = None
     appointment_id: str | None = None

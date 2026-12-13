@@ -42,9 +42,15 @@ kyon kitna kitne kitni koi kuch sakta sakti sakte chahiye chaiye karna karni kar
 bhi toh to aur ya nahi nahin na haan ha ji liye wala wali wale yeh ye woh wo voh is us iska uska unka abhi
 bataiye batao bata batana zaroori zaruri jaruri jaroori pata please plz baje baja kal aaj din rehna rehni
 dena de dijiye lena le lijiye hua hui hue gaya gayi gaye long much many
+है हैं हो होगा होगी होंगे होता होती होते था थी थे रहा रही रहे का की के को से में पर मैं मेरा मेरी मेरे मुझे मुझको
+हम हमारा हमारी आप आपका आपकी आपके तुम तेरा तेरी क्या कब कैसे क्यों कितना कितने कितनी किस किसे किन कोई कुछ सकता सकती सकते
+चाहिए करना करनी करने करो करिए करें कर भी तो और या नहीं ना हाँ हां जी लिए वाला वाली वाले यह ये वह वो इस उस
+इसका उसका उनका अभी बताइए बताइये बताओ बताना ज़रूरी जरूरी ज़रुरी जरुरी पता कृपया बजे कल आज दिन रहना रहनी
+देना दे दीजिए लेना ले लीजिए आना आनी आने जाना जानी जाने हुआ हुई हुए गया गयी गई गये गए जाता जाती जाते रहता रहती रहते
+अपने अपना अपनी साथ मिल मिलेगा मिलेगी मिलती मिलते लगता लगती लगते लग
 """.split())
 
-# Hinglish / colloquial → KB vocabulary. Multi-word keys are applied before tokenising.
+# Hinglish / Hindi / colloquial → KB vocabulary. Multi-word keys are applied before tokenising.
 _PHRASE_SYNONYMS = {
     "khali pet": "fasting",
     "khaali pet": "fasting",
@@ -56,6 +62,31 @@ _PHRASE_SYNONYMS = {
     "id proof": "id documents",
     "health card": "insurance card",
     "blood test": "blood test",
+    "खाली पेट": "fasting",
+    "क्या लाना": "documents bring",
+    "पहचान पत्र": "id documents",
+    "ब्लड शुगर": "blood sugar",
+    "खून की जांच": "blood test",
+    "खून की जाँच": "blood test",
+    "ब्लड टेस्ट": "blood test",
+    "स्ट्रेस टेस्ट": "stress test",
+    "दवा की दुकान": "pharmacy",
+    "दवाई की दुकान": "pharmacy",
+    "मेडिकल स्टोर": "pharmacy",
+    "मिलने का समय": "visiting hours",
+    "वॉक इन": "walk in",
+    "बिना अपॉइंटमेंट": "walk in",
+    "प्री ऑथ": "pre authorization",
+    "पूर्व अनुमति": "pre authorization",
+    "24 घंटे": "allday",
+    "चौबीस घंटे": "allday",
+    "हृदय रोग": "cardiology",
+    "हृदय विभाग": "cardiology",
+    "जनरल मेडिसिन": "general medicine",
+    "हड्डी रोग": "orthopedics",
+    "कब खुलता": "timings open",
+    "कब तक खुला": "timings open",
+    "फुल ब्लैडर": "full bladder",
 }
 _SYNONYMS: dict[str, set[str]] = {
     "kahan": {"where", "floor"}, "kidhar": {"where", "floor"}, "location": {"where", "floor"},
@@ -83,16 +114,79 @@ _SYNONYMS: dict[str, set[str]] = {
     "ultrasound": {"ultrasound", "imaging"}, "usg": {"ultrasound", "imaging"}, "sonography": {"ultrasound", "imaging"},
     "pehle": {"before"}, "peena": {"drink"}, "pina": {"drink"}, "piyein": {"drink"}, "pee": {"drink"},
     "night": {"allday"}, "raat": {"allday"}, "midnight": {"allday"}, "24x7": {"allday"},
+    # Devanagari Hindi -> canonical KB vocabulary
+    "उपवास": {"fasting"}, "व्रत": {"fasting"}, "फास्टिंग": {"fasting"}, "फ़ास्टिंग": {"fasting"},
+    "लिपिड": {"lipid"}, "प्रोफाइल": {"profile"}, "प्रोफ़ाइल": {"profile"}, "कोलेस्ट्रॉल": {"cholesterol"},
+    "शुगर": {"sugar", "glucose"}, "ग्लूकोज": {"glucose"}, "ग्लूकोज़": {"glucose"},
+    "खून": {"blood"}, "ख़ून": {"blood"}, "जांच": {"test"}, "जाँच": {"test"}, "टेस्ट": {"test"},
+    "पानी": {"water"}, "जल": {"water"}, "चाय": {"tea"}, "कॉफी": {"coffee"}, "कॉफ़ी": {"coffee"},
+    "दूध": {"milk"}, "जूस": {"juice"}, "नाश्ता": {"breakfast"}, "खाना": {"meal", "breakfast"}, "भोजन": {"meal", "breakfast"},
+    "दवा": {"medicines", "pharmacy"}, "दवाई": {"medicines", "pharmacy"}, "दवाइयाँ": {"medicines", "pharmacy"},
+    "दवाइयां": {"medicines", "pharmacy"}, "गोली": {"medicines", "pharmacy"}, "नियमित": {"regular"},
+    "सैंपल": {"sample"}, "पीना": {"drink"}, "पी": {"drink"}, "पिएं": {"drink"}, "पियें": {"drink"},
+    "पहले": {"before"}, "घंटे": {"hours"}, "घंटा": {"hours"}, "घंटों": {"hours"}, "तैयारी": {"preparation"},
+    "अल्ट्रासाउंड": {"ultrasound", "imaging"}, "सोनोग्राफी": {"ultrasound", "imaging"}, "सोनोग्राफ़ी": {"ultrasound", "imaging"},
+    "पेट": {"abdomen", "abdominal"}, "ब्लैडर": {"bladder"}, "मूत्राशय": {"bladder"}, "स्कैन": {"scan"},
+    "टीएमटी": {"tmt"}, "ट्रेडमिल": {"treadmill"}, "ईसीजी": {"ecg"}, "जूते": {"shoes"},
+    "कागजात": {"documents"}, "कागज़ात": {"documents"}, "दस्तावेज": {"documents"}, "दस्तावेज़": {"documents"},
+    "कागज": {"documents"}, "कागज़": {"documents"}, "पेपर": {"documents"}, "आईडी": {"id"},
+    "आधार": {"aadhaar"}, "पैन": {"pan"}, "आभा": {"abha"}, "पर्ची": {"prescription"}, "पर्चा": {"prescription"},
+    "प्रिस्क्रिप्शन": {"prescription"}, "लाना": {"bring"}, "लाने": {"bring"},
+    "ओपीडी": {"opd"}, "समय": {"timings", "hours"}, "टाइमिंग": {"timings"}, "टाइम": {"timings", "hours"},
+    "वक्त": {"timings", "hours"}, "वक़्त": {"timings", "hours"},
+    "खुलता": {"open", "timings"}, "खुला": {"open", "timings"}, "खुलती": {"open", "timings"},
+    "खुली": {"open", "timings"}, "बंद": {"open", "timings"},
+    "रविवार": {"sunday"}, "इतवार": {"sunday"}, "सोमवार": {"monday"}, "शनिवार": {"saturday"},
+    "आपातकाल": {"emergency"}, "आपातकालीन": {"emergency"}, "इमरजेंसी": {"emergency"}, "एमरजेंसी": {"emergency"},
+    "नियम": {"policy"}, "नीति": {"policy"},
+    "रद्द": {"cancel", "cancellation"}, "कैंसल": {"cancel", "cancellation"}, "कैंसिल": {"cancel", "cancellation"},
+    "निरस्त": {"cancel", "cancellation"},
+    "बदलना": {"reschedule"}, "बदल": {"reschedule"}, "शिफ्ट": {"reschedule"}, "रीशेड्यूल": {"reschedule"},
+    "अपॉइंटमेंट": {"appointment"}, "मुलाकात": {"appointment", "visiting"}, "स्लॉट": {"slot"},
+    "वेटलिस्ट": {"waitlist"}, "रिफंड": {"refund"}, "वापसी": {"refund"},
+    "मुफ्त": {"free"}, "मुफ़्त": {"free"}, "निशुल्क": {"free"}, "शुल्क": {"charge"},
+    "फीस": {"billing", "payment", "charge"}, "फ़ीस": {"billing", "payment", "charge"},
+    "रिपोर्ट": {"report"}, "रिपोर्ट्स": {"report"}, "रिजल्ट": {"report"}, "रिज़ल्ट": {"report"}, "नतीजा": {"report"},
+    "लैब": {"lab", "diagnostics", "pathology"}, "प्रयोगशाला": {"lab", "diagnostics", "pathology"},
+    "पैथोलॉजी": {"pathology", "lab"}, "डायग्नोस्टिक्स": {"diagnostics", "lab"}, "इमेजिंग": {"imaging"},
+    "तैयार": {"ready"}, "रेडी": {"ready"},
+    "व्हाट्सएप": {"whatsapp"}, "व्हाट्सऐप": {"whatsapp"}, "वॉट्सऐप": {"whatsapp"},
+    "बीमा": {"insurance", "mediclaim"}, "इंश्योरेंस": {"insurance", "mediclaim"}, "मेडिक्लेम": {"insurance", "mediclaim"},
+    "कैशलेस": {"cashless"}, "टीपीए": {"tpa"}, "क्लेम": {"claim"}, "दावा": {"claim"}, "कार्ड": {"card"},
+    "कहाँ": {"where", "floor", "directions"}, "कहां": {"where", "floor", "directions"},
+    "किधर": {"where", "floor", "directions"}, "रास्ता": {"where", "floor", "directions"},
+    "मंजिल": {"floor"}, "मंज़िल": {"floor"}, "फ्लोर": {"floor"}, "फ़्लोर": {"floor"},
+    "विभाग": {"department", "directions", "floor"}, "डिपार्टमेंट": {"department", "directions", "floor"},
+    "कार्डियोलॉजी": {"cardiology", "cardiac", "heart"}, "हृदय": {"cardiology", "cardiac", "heart"},
+    "दिल": {"cardiology", "cardiac", "heart"}, "कार्डियक": {"cardiology", "cardiac", "heart"},
+    "ऑर्थोपेडिक्स": {"orthopedics"}, "हड्डी": {"orthopedics"},
+    "फार्मेसी": {"pharmacy"}, "फ़ार्मेसी": {"pharmacy"},
+    "बिल": {"billing", "payment"}, "बिलिंग": {"billing", "payment"}, "भुगतान": {"billing", "payment"},
+    "पेमेंट": {"billing", "payment"}, "पैसा": {"billing", "payment"}, "पैसे": {"billing", "payment"},
+    "काउंटर": {"counter"}, "पार्किंग": {"parking"}, "गाड़ी": {"parking"}, "कार": {"parking"},
+    "बाइक": {"parking", "two-wheeler"}, "स्कूटर": {"parking", "two-wheeler"}, "दोपहिया": {"parking", "two-wheeler"},
+    "बेसमेंट": {"basement"}, "रात": {"allday"}, "अस्पताल": {"hospital"}, "हॉस्पिटल": {"hospital"},
+    "विजिटर": {"visiting", "visitor"}, "विज़िटर": {"visiting", "visitor"}, "मुलाकाती": {"visiting", "visitor"},
+    "मिलने": {"visiting", "visitor"}, "अटेंडेंट": {"attendant"}, "तीमारदार": {"attendant"}, "परिजन": {"attendant"},
+    "वार्ड": {"ward"}, "बच्चे": {"children"}, "बच्चों": {"children"}, "बच्चा": {"children"},
+    "निदान": {"diagnosis"}, "डायग्नोसिस": {"diagnosis"}, "सलाह": {"advice"},
+    "नर्स": {"nurse", "triage"}, "ट्राइएज": {"nurse", "triage"},
 }
 
 
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
 def _normalise(text: str) -> str:
-    t = unicodedata.normalize("NFKC", text or "").lower()
+    t = unicodedata.normalize("NFKC", text or "").translate(_DEV_DIGITS).lower()
     t = t.replace("’", "'").replace("–", "-").replace("—", "-")
     t = re.sub(r"\b24\s*[/x]\s*7\b", " allday ", t)
     t = t.replace("-", " ")  # "pre-authorization" == "pre authorization"
     for phrase, repl in _PHRASE_SYNONYMS.items():
-        t = re.sub(rf"\b{re.escape(phrase)}\b", repl, t)
+        if phrase.isascii():
+            t = re.sub(rf"\b{re.escape(phrase)}\b", repl, t)
+        else:
+            t = re.sub(rf"(?<![\u0900-\u0963\u0966-\u097f]){re.escape(phrase)}(?![\u0900-\u0963\u0966-\u097f])", repl, t)
     return t
 
 
@@ -110,7 +204,7 @@ def _stem(word: str) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return re.findall(r"[a-z][a-z0-9']*[a-z0-9]|[a-z0-9]{2,}", text)
+    return re.findall(r"[a-z][a-z0-9']*[a-z0-9]|[a-z0-9]{2,}|[\u0900-\u0963\u0966-\u097f]{2,}", text)
 
 
 def _content_terms(text: str) -> list[frozenset[str]]:
@@ -128,7 +222,7 @@ def _content_terms(text: str) -> list[frozenset[str]]:
     return terms
 
 
-_CLAUSE_SPLIT = re.compile(r"[?.!;,]+|\b(?:and|aur|also|plus|then|phir)\b")
+_CLAUSE_SPLIT = re.compile(r"[?.!;,।॥]+|\b(?:and|aur|also|plus|then|phir)\b|और|तथा|फिर")
 
 
 @dataclass

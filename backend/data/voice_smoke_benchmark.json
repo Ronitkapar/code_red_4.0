@@ -1,0 +1,163 @@
+{
+  "meta": {
+    "generated_at": "2026-12-12T21:04:39+00:00",
+    "utterance_count": 5,
+    "stt_model": "saarika:v2.5",
+    "tts_model": "bulbul:v3",
+    "tts_speaker": "priya",
+    "llm_model": "gemini-3.1-flash-lite",
+    "gate2_model": "gemini-3.5-flash-lite",
+    "note": "Caller WAVs synthesized via Sarvam TTS outside the timer; measures REST STT + Parallel Gate 2/LLM + REST TTS first-byte."
+  },
+  "summary": {
+    "stt_ms": {
+      "p50": 350.8,
+      "p95": 916.12,
+      "max": 1044.1,
+      "n": 5
+    },
+    "gate1_ms": {
+      "p50": 0.204,
+      "p95": 0.281,
+      "max": 0.297,
+      "n": 5
+    },
+    "gate2_ms": {
+      "p50": 947.6,
+      "p95": 1027.56,
+      "max": 1033.5,
+      "n": 4
+    },
+    "llm_tool_ms": {
+      "p50": 2361.6,
+      "p95": 4037.24,
+      "max": 4167.7,
+      "n": 5
+    },
+    "pipeline_ms": {
+      "p50": 2391.6,
+      "p95": 4074.5,
+      "max": 4199.5,
+      "n": 5
+    },
+    "tts_first_byte_ms": {
+      "p50": 1231.9,
+      "p95": 1994.3,
+      "max": 2104.3,
+      "n": 5
+    },
+    "total_e2e_ms": {
+      "p50": 4341.4,
+      "p95": 5885.1,
+      "max": 6158.0,
+      "n": 5
+    }
+  },
+  "utterances": [
+    {
+      "id": "VS-01",
+      "label": "EN Appointment Availability",
+      "language": "en",
+      "expected_text": "I would like to book an appointment with Doctor Nair tomorrow morning.",
+      "stt_transcript": "I would like to book an appointment with Doctor Nair tomorrow morning.",
+      "engine": "gemini",
+      "safety_action": "ALLOW",
+      "gate2_source": "gemini+heuristic",
+      "citations": [],
+      "reply_preview": "Dr. Kavitha Nair has slots available tomorrow at 9:30 AM and 10:30 AM. Which one would you like to book?",
+      "stt_ms": 350.8,
+      "gate1_ms": 0.297,
+      "gate2_ms": 993.9,
+      "llm_tool_ms": 3515.4,
+      "pipeline_ms": 3574.5,
+      "tts_first_byte_ms": 416.1,
+      "tts_segments": 3,
+      "total_e2e_ms": 4341.4
+    },
+    {
+      "id": "VS-02",
+      "label": "Hinglish Queue Status",
+      "language": "hinglish",
+      "expected_text": "Mera token kya hai aur kitna wait hai?",
+      "stt_transcript": "मेरा टोकन क्या है और कितना वेट है?",
+      "engine": "gemini",
+      "safety_action": "ALLOW",
+      "gate2_source": "gemini+heuristic",
+      "citations": [],
+      "reply_preview": "नमस्ते अनीता जी, आपका टोकन नंबर OPD-C10 है। डॉ. अरविंद शर्मा के साथ आपका अपॉइंटमेंट सुबह 10:00 बजे का है और अभी कोई वेटिंग नहीं है।",
+      "stt_ms": 344.3,
+      "gate1_ms": 0.155,
+      "gate2_ms": 901.3,
+      "llm_tool_ms": 1618.7,
+      "pipeline_ms": 1655.8,
+      "tts_first_byte_ms": 1231.9,
+      "tts_segments": 3,
+      "total_e2e_ms": 3232.0
+    },
+    {
+      "id": "VS-03",
+      "label": "Devanagari Hindi Fasting RAG",
+      "language": "hi",
+      "expected_text": "खाली पेट जांच के लिए क्या नियम हैं?",
+      "stt_transcript": "खाली पेट जाँच के लिए क्या नियम हैं?",
+      "engine": "gemini",
+      "safety_action": "ALLOW",
+      "gate2_source": "gemini+heuristic",
+      "citations": [
+        "KB-PREP-01"
+      ],
+      "reply_preview": "खाली पेट की जाँच (जैसे लिपिड प्रोफाइल या ब्लड ग्लूकोज) के लिए 10-12 घंटे का उपवास जरूरी है। इस दौरान आप केवल सादा पानी पी सकते हैं, लेकिन चाय, कॉफी, दूध या नाश्",
+      "stt_ms": 404.2,
+      "gate1_ms": 0.204,
+      "gate2_ms": 594.2,
+      "llm_tool_ms": 4167.7,
+      "pipeline_ms": 4199.5,
+      "tts_first_byte_ms": 1554.3,
+      "tts_segments": 3,
+      "total_e2e_ms": 6158.0
+    },
+    {
+      "id": "VS-04",
+      "label": "EN Pharmacy Policy RAG",
+      "language": "en",
+      "expected_text": "Where is the pharmacy and is it open at night?",
+      "stt_transcript": "Where is the pharmacy and is it open at night?",
+      "engine": "gemini",
+      "safety_action": "ALLOW",
+      "gate2_source": "gemini+heuristic",
+      "citations": [
+        "KB-DIR-02",
+        "KB-POL-01"
+      ],
+      "reply_preview": "The in-house pharmacy is located on the Ground Floor near the main entrance and is open 24/7 [KB-DIR-02].",
+      "stt_ms": 297.5,
+      "gate1_ms": 0.219,
+      "gate2_ms": 1033.5,
+      "llm_tool_ms": 2361.6,
+      "pipeline_ms": 2391.6,
+      "tts_first_byte_ms": 2104.3,
+      "tts_segments": 1,
+      "total_e2e_ms": 4793.5
+    },
+    {
+      "id": "VS-05",
+      "label": "EN Critical Red-Flag Escalation",
+      "language": "en",
+      "expected_text": "My father has severe chest pain and he is sweating a lot.",
+      "stt_transcript": "My father has severe chest pain and he is sweating a lot.",
+      "engine": "safety_script",
+      "safety_action": "ESCALATE",
+      "gate2_source": null,
+      "citations": [],
+      "reply_preview": "I'm alerting our duty nurse right now — please stay on this call. If the person is struggling to breathe, has fainted, or has severe chest discomfort, call 108 ",
+      "stt_ms": 1044.1,
+      "gate1_ms": 0.158,
+      "gate2_ms": null,
+      "llm_tool_ms": 0.0,
+      "pipeline_ms": 53.7,
+      "tts_first_byte_ms": 1074.2,
+      "tts_segments": 3,
+      "total_e2e_ms": 2172.0
+    }
+  ]
+}

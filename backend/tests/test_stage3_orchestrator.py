@@ -279,6 +279,8 @@ async def test_vikram_followup_lands_in_follow_up_state(db):
     await service.trigger_followup("UNCLAIMED_LAB_REPORT", "pat_vikram")
     r = await handle_turn("v1", "Meri report ready hai kya?", caller_phone=VIKRAM)
     assert r["resumed"] is True and r["journey_state"] == "FOLLOW_UP"
+    assert r["guard"] == "PHI_VERIFICATION_REQUIRED"
+    r = await handle_turn("v1", "Vikram Singh", caller_phone=VIKRAM)
     assert "HbA1c" in r["reply_text"] and "Thyroid" in r["reply_text"]
 
 
@@ -441,7 +443,7 @@ async def test_tool_runner_scoping_and_whitelist(db):
     assert rec["status"] == "REJECTED"
     rec = await runner.call("get_billing_and_report_status", {})
     assert rec["status"] == "OK" and rec["result"]["patient_id"] == "pat_anita"
-    assert len(TOOL_NAMES) == 9
+    assert len(TOOL_NAMES) == 10
 
 
 async def test_unverified_caller_cannot_read_records(db):
@@ -465,7 +467,7 @@ async def test_gemini_function_calling_loop(db, gemini_spy):
     first = gemini_spy["tool_calls"]()[0]
     assert first["generationConfig"]["temperature"] == 0.0
     names = [d["name"] for d in first["tools"][0]["functionDeclarations"]]
-    assert sorted(names) == sorted(TOOL_NAMES) and len(names) == 9
+    assert sorted(names) == sorted(TOOL_NAMES) and len(names) == 10
     assert "9845022334" not in json.dumps(gemini_spy["calls"])  # raw phone never leaves the process
     second = gemini_spy["tool_calls"]()[1]
     fr = second["contents"][-1]["parts"][0]["functionResponse"]

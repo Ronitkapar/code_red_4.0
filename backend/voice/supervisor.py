@@ -144,6 +144,20 @@ def publish_whatsapp_action(result: dict) -> None:
     sid = result["session_id"]
     for m in result.get("messages") or []:
         hub.broadcast("WHATSAPP_SYNC", sid, {**m, "action": result.get("action")})
+    bf = result.get("waitlist_backfill")
+    if bf and bf.get("whatsapp_message_id"):
+        hub.broadcast("WHATSAPP_SYNC", sid, {
+            "id": bf["whatsapp_message_id"],
+            "patient_id": bf["patient_id"],
+            "kind": "WAITLIST_OFFER",
+            "for_caller": False,
+        })
+        hub.broadcast("WAITLIST_BACKFILL", sid, {
+            "patient_id": bf["patient_id"],
+            "message_id": bf["whatsapp_message_id"],
+            "body": f"Waitlist slot offered to {bf.get('patient_name', 'patient')}",
+            "triggered_by_session": sid,
+        })
     if result.get("previous_state") and result["previous_state"] != result.get("journey_state"):
         hub.broadcast("STATE_TRANSITION", sid, {"from": result["previous_state"], "to": result["journey_state"],
                                                 "trigger": f"whatsapp:{result.get('action')}"})

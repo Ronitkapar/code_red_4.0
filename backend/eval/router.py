@@ -1,11 +1,13 @@
-"""`/api/eval/*`: one-click 50-scenario suite for the Supervisor Console's Eval tab."""
+"""`/api/eval/*`: one-click 55-scenario suite for the Supervisor Console's Eval tab."""
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+import config
 from eval import runner
 from hms.common import HMSError
 from voice import supervisor
@@ -14,6 +16,32 @@ router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 _LOCK = asyncio.Lock()
 LATEST: dict | None = None
+
+SAVED_REPORTS = {
+    "deterministic": config.DATA_DIR / "eval_report_deterministic.json",
+    "live_gemini": config.DATA_DIR / "eval_report_live_gemini.json",
+}
+
+
+def _brief(report: dict) -> dict:
+    meta = report.get("meta") or {}
+    summary = report.get("summary") or {}
+    return {
+        "available": True,
+        "run_id": meta.get("run_id"),
+        "engine": meta.get("engine"),
+        "started_at": meta.get("started_at"),
+        "passed": summary.get("passed"),
+        "total": summary.get("total"),
+        "pass_rate": summary.get("pass_rate"),
+    }
+
+
+def _read_saved(mode: str) -> dict | None:
+    path = SAVED_REPORTS.get(mode)
+    if not path or not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 class EvalRunIn(BaseModel):
@@ -40,6 +68,26 @@ async def run_eval(body: EvalRunIn | None = None):
         "targets_met": all(t["met"] for t in report["targets"].values()),
     })
     return report
+
+
+@router.get("/reports")
+async def list_reports():
+    out: dict[str, dict] = {}
+    for mode in ("deterministic", "live_gemini"):
+        data = _read_saved(mode)
+        out[mode] = _brief(data) if data else {"available": False}
+    out["latest"] = _brief(LATEST) if LATEST is not None else {"available": False}
+    return out
+
+
+@router.get("/reports/{mode}")
+async def get_saved_report(mode: str):
+    if mode not in SAVED_REPORTS:
+        raise HMSError(404, "REPORT_NOT_FOUND", f"Unknown saved eval report mode: {mode}")
+    data = _read_saved(mode)
+    if data is None:
+        raise HMSError(404, "REPORT_NOT_FOUND", f"Saved eval report '{mode}' is not available.")
+    return data
 
 
 @router.get("/report/latest")

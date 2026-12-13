@@ -30,14 +30,22 @@ TRANSITIONS: dict[str, set[str]] = {
     "IN_HOSPITAL": {"FOLLOW_UP", "BOOKED"},
     "FOLLOW_UP": {"BOOKED", "INTAKE"},
     # Staff resolve an escalation and hand the journey back.
-    "ESCALATED": {"VERIFYING", "INTAKE", "BOOKED", "PRE_VISIT", "FOLLOW_UP"},
+    "ESCALATED": {"NEW", "VERIFYING", "INTAKE", "BOOKED", "PRE_VISIT", "IN_HOSPITAL", "FOLLOW_UP", "ESCALATED"},
 }
 for _s in STATES:
     TRANSITIONS[_s].add("ESCALATED")
 
 LANGUAGES = ("en", "hi", "hinglish")
 CHANNELS = ("VOICE", "WHATSAPP")
-WHATSAPP_ACTIONS = ("CONFIRM_VISIT", "REQUEST_RESCHEDULE", "UPLOAD_REPORT", "ACCEPT_WAITLIST_OFFER")
+WHATSAPP_ACTIONS = (
+    "CONFIRM_VISIT",
+    "REQUEST_RESCHEDULE",
+    "UPLOAD_REPORT",
+    "ACCEPT_WAITLIST_OFFER",
+    "CANCEL_APPOINTMENT",
+    "DECLINE_WAITLIST_OFFER",
+    "BOOK_FOLLOWUP",
+)
 
 
 class InvalidTransition(HMSError):
@@ -65,6 +73,7 @@ class JourneySession:
     last_channel: str | None = None
     escalation_status: str = "NONE"
     low_confidence_streak: int = 0
+    phi_verified: bool = False
     updated_at: str | None = None
 
     @classmethod
@@ -78,7 +87,8 @@ class JourneySession:
             language_mode=normalize_language(row["language_mode"]), journey_state=row["journey_state"],
             intent_class=row["intent_class"], active_appointment_id=row["active_appointment_id"],
             entities=entities, last_channel=row["last_channel"], escalation_status=row["escalation_status"],
-            low_confidence_streak=row["low_confidence_streak"] or 0, updated_at=row["updated_at"],
+            low_confidence_streak=row["low_confidence_streak"] or 0,
+            phi_verified=bool(row.get("phi_verified")), updated_at=row["updated_at"],
         )
 
     @property
@@ -93,7 +103,7 @@ class JourneySession:
             "intent_class": self.intent_class, "active_appointment_id": self.active_appointment_id,
             "extracted_entities": self.entities, "last_channel": self.last_channel,
             "escalation_status": self.escalation_status, "low_confidence_streak": self.low_confidence_streak,
-            "updated_at": self.updated_at,
+            "phi_verified": self.phi_verified, "updated_at": self.updated_at,
         })
 
 
@@ -112,10 +122,10 @@ async def save(session: JourneySession) -> None:
         await conn.execute(
             "UPDATE journey_sessions SET patient_id = ?, phone_masked = ?, language_mode = ?, intent_class = ?, "
             "active_appointment_id = ?, extracted_entities_json = ?, last_channel = ?, low_confidence_streak = ?, "
-            "updated_at = ? WHERE session_id = ?",
+            "phi_verified = ?, updated_at = ? WHERE session_id = ?",
             (session.patient_id, session.phone_masked, session.language_mode, session.intent_class,
              session.active_appointment_id, json.dumps(session.entities, ensure_ascii=False), session.last_channel,
-             session.low_confidence_streak, session.updated_at, session.session_id),
+             session.low_confidence_streak, int(session.phi_verified), session.updated_at, session.session_id),
         )
 
 
@@ -125,11 +135,11 @@ async def _insert(session: JourneySession) -> None:
         await conn.execute(
             "INSERT INTO journey_sessions (session_id, patient_id, phone_masked, language_mode, journey_state, "
             "intent_class, active_appointment_id, extracted_entities_json, last_channel, escalation_status, "
-            "low_confidence_streak, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "low_confidence_streak, phi_verified, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (session.session_id, session.patient_id, session.phone_masked, session.language_mode,
              session.journey_state, session.intent_class, session.active_appointment_id,
              json.dumps(session.entities, ensure_ascii=False), session.last_channel, session.escalation_status,
-             session.low_confidence_streak, session.updated_at),
+             session.low_confidence_streak, int(session.phi_verified), session.updated_at),
         )
 
 
@@ -166,6 +176,7 @@ async def refresh(session: JourneySession, trigger: str) -> None:
     session.patient_id = fresh.patient_id or session.patient_id
     session.intent_class = fresh.intent_class or session.intent_class
     session.phone_masked = fresh.phone_masked or session.phone_masked
+    session.phi_verified = session.phi_verified or fresh.phi_verified
     if frm != fresh.journey_state:
         await pii_masker.write_audit_log(session.session_id, "STATE_TRANSITION", trigger,
                                          {"from": frm, "to": fresh.journey_state, "trigger": trigger})
@@ -468,6 +479,99 @@ async def apply_whatsapp_action(action: str, *, patient_id: str | None = None, s
         await save(session)
         if booking.get("whatsapp_message_id"):
             messages += await get_whatsapp_messages([booking["whatsapp_message_id"]])
+
+    elif action == "CANCEL_APPOINTMENT":
+        appt = await owned_appointment()
+        if appt["status"] != "BOOKED":
+            raise HMSError(409, "APPOINTMENT_NOT_ACTIVE", f"Appointment is {appt['status']}, not BOOKED.")
+        messages.append(await _wa_message(patient_id, session.session_id, "PATIENT", "❌ Cancel appointment"))
+        res = await service.cancel_appointment(
+            appt["id"], patient_id=patient_id, reason="whatsapp_cancel", session_id=session.session_id,
+        )
+        session.active_appointment_id = None
+        session.intent_class = "CANCEL"
+        session.entities.pop("pending_action", None)
+        session.entities.pop("pending_offer", None)
+        await save(session)
+        result["appointment"] = res["appointment"]
+        result["waitlist_backfill"] = res.get("waitlist_backfill")
+        if res.get("whatsapp_message_id"):
+            messages += await get_whatsapp_messages([res["whatsapp_message_id"]])
+
+    elif action == "DECLINE_WAITLIST_OFFER":
+        decl = await service.decline_waitlist_offer(
+            patient_id, waitlist_id=payload.get("waitlist_id"), session_id=session.session_id,
+        )
+        messages.append(await _wa_message(patient_id, session.session_id, "PATIENT", "👎 Decline offer"))
+        session.intent_class = "DECLINE_WAITLIST_OFFER"
+        await save(session)
+        result["waitlist_id"] = decl["waitlist_id"]
+        result["waitlist_backfill"] = decl.get("waitlist_backfill")
+        messages.append(await _wa_message(
+            patient_id, session.session_id, "HOSPITAL",
+            "Got it — we've released that slot for another patient. Let us know anytime if you need a new appointment.",
+        ))
+
+    elif action == "BOOK_FOLLOWUP":
+        messages.append(await _wa_message(patient_id, session.session_id, "PATIENT", "📅 Book follow-up"))
+        lab_ids = [str(x) for x in (payload.get("lab_report_ids") or []) if x]
+        prior_appt = await appointment_brief(appointment_id or session.active_appointment_id)
+        try:
+            avail = await service.check_availability(
+                doctor_id=prior_appt["doctor_id"] if prior_appt else None,
+                dept=None if prior_appt else "General Medicine",
+            )
+            slots = [s for d in avail.get("doctors", []) for s in d.get("open_slots", [])]
+            if not slots:
+                avail = await service.check_availability()
+                slots = [s for d in avail.get("doctors", []) for s in d.get("open_slots", [])]
+            if not slots:
+                session.entities["pending_action"] = "BOOK"
+                session.intent_class = "BOOK_FOLLOWUP"
+                await save(session)
+                messages.append(await _wa_message(
+                    patient_id, session.session_id, "HOSPITAL",
+                    "No open follow-up slots are available right now. Please reply with your preferred time or call our front desk.",
+                ))
+            else:
+                chosen = slots[0]
+                lab_key = "_".join(sorted(lab_ids)) if lab_ids else chosen["slot_id"]
+                booking = await service.book_appointment(
+                    patient_id, slot_id=chosen["slot_id"], reason="Follow-up consultation",
+                    idempotency_key=f"followup:{patient_id}:{lab_key}",
+                    session_id=session.session_id, channel="WHATSAPP",
+                )
+                async with get_conn() as conn:
+                    async with transaction(conn):
+                        if lab_ids:
+                            await conn.execute(
+                                f"UPDATE lab_reports SET follow_up_booked = 1 WHERE patient_id = ? "
+                                f"AND id IN ({','.join('?' * len(lab_ids))})",
+                                (patient_id, *lab_ids),
+                            )
+                        else:
+                            await conn.execute(
+                                "UPDATE lab_reports SET follow_up_booked = 1 WHERE patient_id = ? "
+                                "AND status = 'READY' AND claim_status = 'UNCLAIMED'",
+                                (patient_id,),
+                            )
+                result["appointment"] = booking["appointment"]
+                session.active_appointment_id = booking["appointment"]["id"]
+                session.intent_class = "BOOK_FOLLOWUP"
+                await refresh(session, "whatsapp:BOOK_FOLLOWUP")
+                await save(session)
+                if booking.get("whatsapp_message_id"):
+                    messages += await get_whatsapp_messages([booking["whatsapp_message_id"]])
+        except HMSError as e:
+            result["hms_error"] = e.code
+            session.entities["pending_action"] = "BOOK"
+            session.intent_class = "BOOK_FOLLOWUP"
+            await save(session)
+            messages.append(await _wa_message(
+                patient_id, session.session_id, "HOSPITAL",
+                "We can't reach the scheduling system right now, so we won't guess a follow-up slot. "
+                "Your request is saved — our voice assistant or front desk will complete it.",
+            ))
 
     await pii_masker.write_audit_log(
         session.session_id, "WHATSAPP_ACTION", "patient",

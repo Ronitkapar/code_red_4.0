@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { getJSON } from "@/lib/api";
-import type { Escalation, SessionPublic, SessionResponse } from "@/lib/types";
-import { type SessionView, fmtTime, useWorkspace } from "@/lib/workspace";
+import type { AuditEntry, AuditResponse, Escalation, SessionPublic, SessionResponse } from "@/lib/types";
+import { type SessionView, fmtMs, fmtTime, useWorkspace } from "@/lib/workspace";
 import { HandoffCard } from "./HandoffCard";
 import { EmptyNote, Pill, StateBadge, cx } from "./ui";
 
@@ -17,15 +17,41 @@ const JOURNEY: { key: string; label: string }[] = [
 ];
 
 const TOOL_LABELS: Record<string, string> = {
-  check_slot_availability: "Check doctor slots",
+  patient_lookup: "Look up patient",
+  register_patient: "Register patient",
+  check_availability: "Check doctor slots",
   book_appointment: "Book appointment",
   reschedule_appointment: "Reschedule appointment",
   cancel_appointment: "Cancel appointment",
-  register_patient: "Register patient",
-  get_patient_status: "Check queue & reports",
-  search_hospital_kb: "Verify hospital policy",
-  escalate_to_human: "Escalate to nurse",
+  get_queue_status: "Check queue status",
+  get_billing_and_report_status: "Check billing & reports",
+  retrieve_hospital_policy: "Verify hospital policy",
+  escalate_to_staff: "Escalate to staff",
 };
+
+function toolStatusBadge(status: string): { tone: "green" | "red" | "amber" | "slate"; label: string } {
+  switch (status) {
+    case "OK":
+      return { tone: "green", label: "Completed" };
+    case "FAILED":
+      return { tone: "red", label: "Failed" };
+    case "ERROR":
+      return { tone: "red", label: "Error" };
+    case "REJECTED":
+      return { tone: "amber", label: "Rejected" };
+    default:
+      return { tone: "slate", label: status || "Unknown" };
+  }
+}
+
+function auditEventTone(eventType: string): "red" | "amber" | "green" | "teal" | "sky" | "slate" {
+  if (eventType.includes("BLOCKED") || eventType.includes("FAILURE") || eventType === "ESCALATION_CREATED") return "red";
+  if (eventType.includes("FALLBACK") || eventType === "ESCALATION_TAKEN_OVER") return "amber";
+  if (eventType === "ESCALATION_RESOLVED" || eventType === "APPOINTMENT_CANCELLED") return "green";
+  if (eventType === "SAFETY_DECISION" || eventType === "STATE_TRANSITION") return "teal";
+  if (eventType === "TOOL_CALL" || eventType === "WHATSAPP_ACTION") return "sky";
+  return "slate";
+}
 
 function humanizeTool(name: string): string {
   if (TOOL_LABELS[name]) return TOOL_LABELS[name];
@@ -136,6 +162,11 @@ export function LiveSupervisionTab() {
       </section>
 
       {selected && <SessionDetail view={selected} label={labelFor(selected.sessionId)} />}
+
+      <AuditHistoryPanel
+        selectedSessionId={selectedId}
+        refreshSignal={ws.feed.lastSeq + ws.feed.opdTick + ws.feed.resetEpoch}
+      />
     </div>
   );
 }
@@ -242,21 +273,130 @@ function SessionDetail({ view, label }: { view: SessionView; label: string | nul
         </h4>
         <div className="console-scroll max-h-72 space-y-2 overflow-y-auto p-4">
           {view.toolCalls.length === 0 && <EmptyNote>No hospital schedule actions yet.</EmptyNote>}
-          {[...view.toolCalls].reverse().map((c) => (
-            <details key={c.key} className="rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3.5 py-2.5 text-sm">
-              <summary className="flex cursor-pointer items-center gap-3">
-                <span className="font-semibold text-[#0D1F1B]">{humanizeTool(c.tool)}</span>
-                <Pill tone={c.status === "OK" ? "green" : c.status === "FAILED" ? "red" : "amber"}>
-                  {c.status === "OK" ? "Completed" : c.status === "FAILED" ? "Failed" : "Retrying"}
-                </Pill>
-                <span className="ml-auto text-sm text-[#4B615A] tabular-nums">{fmtTime(c.ts)}</span>
+          {[...view.toolCalls].reverse().map((c) => {
+            const badge = toolStatusBadge(c.status);
+            return (
+              <details key={c.key} className="rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3.5 py-2.5 text-sm">
+                <summary className="flex cursor-pointer items-center gap-3">
+                  <span className="font-semibold text-[#0D1F1B]">{humanizeTool(c.tool)}</span>
+                  <Pill tone={badge.tone}>{badge.label}</Pill>
+                  <span className="ml-auto flex items-center gap-3 text-sm text-[#4B615A] tabular-nums">
+                    {c.latency_ms !== undefined && <span>{fmtMs(c.latency_ms)}</span>}
+                    <span>{fmtTime(c.ts)}</span>
+                  </span>
+                </summary>
+                <pre className="mt-2.5 max-h-56 overflow-auto rounded-xl bg-[#0B2922] p-3 text-sm leading-snug text-emerald-100">
+                  {JSON.stringify({ args: c.args, result: c.result, error: c.error ?? undefined }, null, 2)}
+                </pre>
+              </details>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AuditHistoryPanel({
+  selectedSessionId,
+  refreshSignal,
+}: {
+  selectedSessionId: string | null;
+  refreshSignal: number;
+}) {
+  const [scope, setScope] = useState<"session" | "all">(selectedSessionId ? "session" : "all");
+  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const effectiveScope = scope === "session" && selectedSessionId ? "session" : "all";
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const t = setTimeout(() => {
+      getJSON<AuditResponse>("/api/admin/audit", {
+        session_id: effectiveScope === "session" ? (selectedSessionId ?? undefined) : undefined,
+        limit: 50,
+      })
+        .then((r) => {
+          if (!cancelled) setEntries(r.entries);
+        })
+        .catch(() => {
+          if (!cancelled) setEntries([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [effectiveScope, selectedSessionId, refreshSignal]);
+
+  return (
+    <section aria-label="Audit history" className="rounded-2xl border border-[#DDE6E1] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDE6E1] px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <h4 className="text-sm font-semibold text-[#0D1F1B]">Audit history</h4>
+          <span className="text-sm text-[#4B615A] tabular-nums">({entries.length})</span>
+        </div>
+        <div role="tablist" aria-label="Audit scope" className="inline-flex rounded-xl bg-[#EEF3F0] p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveScope === "session"}
+            disabled={!selectedSessionId}
+            onClick={() => setScope("session")}
+            className={cx(
+              "cursor-pointer rounded-lg px-3 py-1 text-sm font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45",
+              effectiveScope === "session"
+                ? "bg-white text-[#0D1F1B] shadow-sm ring-1 ring-[#DDE6E1]"
+                : "text-[#4B615A] hover:text-[#0D1F1B]",
+            )}
+          >
+            Selected session
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveScope === "all"}
+            onClick={() => setScope("all")}
+            className={cx(
+              "cursor-pointer rounded-lg px-3 py-1 text-sm font-medium transition-colors duration-200",
+              effectiveScope === "all"
+                ? "bg-white text-[#0D1F1B] shadow-sm ring-1 ring-[#DDE6E1]"
+                : "text-[#4B615A] hover:text-[#0D1F1B]",
+            )}
+          >
+            All recent
+          </button>
+        </div>
+      </div>
+
+      <div className="console-scroll max-h-80 space-y-2 overflow-y-auto p-4">
+        {loading && entries.length === 0 ? (
+          <p className="py-4 text-center text-sm text-[#4B615A]">Loading audit trail...</p>
+        ) : entries.length === 0 ? (
+          <EmptyNote>No audit entries recorded yet for this scope.</EmptyNote>
+        ) : (
+          entries.map((entry) => (
+            <details key={entry.id} className="rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3.5 py-2.5 text-sm">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-2.5">
+                <Pill tone={auditEventTone(entry.event_type)}>{entry.event_type}</Pill>
+                <span className="min-w-0 flex-1 truncate font-medium text-[#0D1F1B]">{entry.summary}</span>
+                <span className="text-sm text-[#4B615A]">{entry.actor}</span>
+                {entry.latency_ms !== null && (
+                  <span className="text-sm text-[#4B615A] tabular-nums">{fmtMs(entry.latency_ms)}</span>
+                )}
+                <span className="text-sm text-[#4B615A] tabular-nums">{fmtTime(entry.created_at)}</span>
               </summary>
               <pre className="mt-2.5 max-h-56 overflow-auto rounded-xl bg-[#0B2922] p-3 text-sm leading-snug text-emerald-100">
-                {JSON.stringify({ args: c.args, result: c.result, error: c.error ?? undefined }, null, 2)}
+                {JSON.stringify(entry.payload, null, 2)}
               </pre>
             </details>
-          ))}
-        </div>
+          ))
+        )}
       </div>
     </section>
   );

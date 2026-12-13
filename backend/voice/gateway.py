@@ -149,7 +149,9 @@ class VoiceCall:
 
     async def run(self) -> None:
         await self.send({"type": "ready", "session_id": self.session_id, "protocol": PROTOCOL_VERSION,
-                         "providers": providers.provider_names(), "max_text_chars": config.VOICE_MAX_TEXT_CHARS,
+                         "providers": providers.provider_names(),
+                         "sarvam_stt_enabled": bool(providers.get_stt().available_stt),
+                         "max_text_chars": config.VOICE_MAX_TEXT_CHARS,
                          "max_audio_bytes": config.VOICE_MAX_AUDIO_BYTES})
         try:
             while not self.closed:

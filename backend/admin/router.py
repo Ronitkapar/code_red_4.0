@@ -39,6 +39,12 @@ class TakeoverIn(BaseModel):
     staff: str = Field(default="nurse_station", min_length=1, max_length=40)
 
 
+class ResolveIn(BaseModel):
+    staff: str = Field(default="nurse_station", min_length=1, max_length=40)
+    return_to_ai: bool = True
+    note: str | None = Field(default=None, max_length=300)
+
+
 @router.post("/seed/reset")
 async def seed_reset():
     # Hang up live calls first: their pending replies must not be committed into the fresh DB.
@@ -100,6 +106,50 @@ async def take_over(escalation_id: str, body: TakeoverIn | None = None):
     supervisor.hub.broadcast("ESCALATION_UPDATE", esc["session_id"], {
         "escalation_id": esc["id"], "status": esc["status"], "taken_over_by": result["taken_over_by"],
         "urgency": esc["urgency"], "patient_id": esc["patient_id"],
+    })
+    return result
+
+
+@router.post("/escalations/{escalation_id}/resolve")
+async def resolve_escalation(escalation_id: str, body: ResolveIn | None = None):
+    b = body or ResolveIn()
+    result = await service.resolve_escalation(escalation_id, b.staff, return_to_ai=b.return_to_ai, note=b.note)
+    esc = result["escalation"]
+    supervisor.hub.broadcast("ESCALATION_UPDATE", esc["session_id"], {
+        "escalation_id": esc["id"], "status": esc["status"], "resolved_by": result["resolved_by"],
+        "resolved_at": result["resolved_at"], "urgency": esc["urgency"], "patient_id": esc["patient_id"],
+        "return_to_ai": result["return_to_ai"], "journey_state": result["journey_state"],
+    })
+    if result["previous_state"] != result["journey_state"]:
+        supervisor.hub.broadcast("STATE_TRANSITION", esc["session_id"], {
+            "from": result["previous_state"], "to": result["journey_state"], "trigger": "escalation_resolved",
+        })
+    return result
+
+
+@router.get("/audit")
+async def audit_logs(session_id: str | None = None, limit: int = 50):
+    return await service.list_audit_logs(session_id=session_id, limit=limit)
+
+
+@router.get("/kpis")
+async def admin_kpis():
+    return await service.get_admin_kpis()
+
+
+@router.post("/no-shows/{appointment_id}/recover")
+async def recover_no_show(appointment_id: str):
+    result = await service.recover_no_show(appointment_id)
+    sid = result["session_id"]
+    supervisor.hub.broadcast("WHATSAPP_SYNC", sid, {
+        "id": result["whatsapp_message_id"], "patient_id": result["patient_id"],
+        "kind": "NO_SHOW_RECOVERY", "appointment_id": appointment_id, "body": result["body"],
+    })
+    supervisor.hub.broadcast("STATE_TRANSITION", sid, {
+        "from": "BOOKED", "to": "FOLLOW_UP", "trigger": "admin:no_show_recovery",
+    })
+    supervisor.hub.broadcast("OPD_UPDATE", sid, {
+        "reason": "NO_SHOW_RECOVERY_SENT", "appointment_id": appointment_id, "patient_id": result["patient_id"],
     })
     return result
 

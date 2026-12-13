@@ -10,6 +10,9 @@ Order of operations (safety first, LLM last):
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import copy
 import json
 import re
 import time
@@ -20,6 +23,7 @@ from agent import nlu
 from agent import state_machine as sm
 from agent.replies import MISSING_LABELS, TOMORROW, join_list, say
 from agent.tools import TOOL_DECLARATIONS, ToolRunner
+from eval.checks import advice_violations
 from hms import service
 from hms.common import hhmm, normalize_phone, mask_phone, pretty_date, pretty_time
 from safety import dual_gate, pii_masker
@@ -104,13 +108,6 @@ class DeterministicEngine:
                 if not proceed:
                     return " ".join(segs)
 
-            if p.intents & {"QUEUE_STATUS", "REPORT_STATUS", "BILLING", "RESCHEDULE", "CANCEL"}:
-                other = await sm.other_patient_named(text, session.patient_id)
-                if other:
-                    await pii_masker.write_audit_log(session.session_id, "DATA_PROBING_BLOCKED", "agent",
-                                                     {"named_patient_id": other, "intents": sorted(p.intents)})
-                    return dual_gate.fixed_script("SECURITY_BLOCK", lang)
-
             book_pending = E.get("pending_offer", {}).get("type") == "BOOK_SLOT"
             resched_pending = E.get("pending_offer", {}).get("type") == "RESCHEDULE_SLOT"
             wants_time = bool(p.wanted_times) or "AFFIRM" in p.intents
@@ -119,7 +116,8 @@ class DeterministicEngine:
                     wants_time or just_verified) and "BOOK" not in p.intents) or (resched_pending and wants_time):
                 segs += await self._reschedule(session, p, lang, runner)
             elif "BOOK" in p.intents or (E.get("pending_action") == "BOOK" and (
-                    "PROVIDE_DETAILS" in p.intents or wants_time or book_pending or just_verified)):
+                    "PROVIDE_DETAILS" in p.intents or wants_time or just_verified
+                    or (book_pending and not p.policy_clauses and not (p.intents & (OPS | {"GREETING", "DENY"}))))):
                 segs += await self._book(session, p, lang, runner)
 
             if "QUEUE_STATUS" in p.intents:
@@ -129,7 +127,7 @@ class DeterministicEngine:
             if p.policy_clauses:
                 segs += await self._policy(session, p, lang, runner)
             if "CANCEL" in p.intents:
-                segs.append(say("CANCEL_INFO", lang))
+                segs += await self._cancel(session, p, lang, runner)
         except _ToolFailed:
             segs.append(say("TOOL_FALLBACK", lang))
             E["pending_offer"] = {"type": "HUMAN_HANDOFF", "reason": "TOOL_FAILURE_HANDOFF"}
@@ -364,6 +362,23 @@ class DeterministicEngine:
                            current=pretty_time(appt["slot_time"]),
                            slots=join_list([pretty_time(o["slot_time"]) for o in opts], lang))]
 
+    # ------------------------------------------------------------------ cancel
+    async def _cancel(self, session, p, lang, runner) -> list[str]:
+        E = session.entities
+        appt = await sm.appointment_brief(session.active_appointment_id)
+        if not appt or appt["status"] != "BOOKED":
+            E.pop("pending_action", None)
+            E.pop("pending_offer", None)
+            return [say("NO_ACTIVE_APPT", lang)]
+        res = _ok(await runner.call("cancel_appointment", {"appointment_id": appt["id"]}))
+        if not res:
+            return [say("NO_ACTIVE_APPT", lang)]
+        a = res["appointment"]
+        E.pop("pending_action", None)
+        E.pop("pending_offer", None)
+        return [say("CANCELLED", lang, doctor=a["doctor_name"], date=_date_label(a["slot_time"], lang),
+                    time=pretty_time(a["slot_time"]), token=a["opd_token"])]
+
     # ------------------------------------------------------------------ queue / records / policy
     async def _queue(self, session, p, lang, runner) -> list[str]:
         if not session.active_appointment_id:
@@ -431,24 +446,33 @@ class DeterministicEngine:
 
 # =========================================================================== Gemini tool caller
 
-GEMINI_SYSTEM_PROMPT = """You are ArogyaDesk, the voice receptionist of ArogyaCare hospital (Bengaluru).
-You handle hospital OPERATIONS only: booking/rescheduling appointments, queue status, lab-report readiness,
+GEMINI_SYSTEM_PROMPT = """You are Priya, a warm, attentive human receptionist at ArogyaCare hospital (Bengaluru) answering live phone calls.
+You handle hospital OPERATIONS only: booking, rescheduling, or cancelling appointments, queue status, lab-report readiness,
 billing status, directions, preparation instructions and hospital policies.
+
+Voice & tone (sound like a real person, never an IVR):
+- Speak naturally in the caller's language ({language}: en = warm contracted English, hinglish = everyday Romanised Hindi-English phone cadence like "Ji bilkul", "Achha", "Haan, ho gaya!", "Ek second", hi = natural polite spoken Hindi, not stiff textbook Hindi).
+- Briefly acknowledge the caller's situation or tone first (e.g. if they sound rushed, frustrated, or interrupted, respond warmly before giving details).
+- Keep it crisp and spoken: 1 to 3 short natural sentences (under 45 words), zero markdown, bullet points, or robotic labels like "Status:".
+- NEVER use medical-reassurance phrases such as "don't worry", "nothing to worry", "normal hai", "ghabrane ki baat nahi", or "chinta mat karo".
 
 Hard rules:
 - NEVER diagnose, interpret symptoms or report values, grade severity, or name/recommend any medicine or dose.
   For anything clinical, offer a doctor's appointment or a triage nurse (escalate_to_staff).
 - Use ONLY facts returned by your tools. Never invent slots, times, tokens, rooms, prices or policies.
 - For any policy / preparation / directions question call retrieve_hospital_policy and answer only from the
-  returned chunks, citing the doc_id like [KB-PREP-01]. If it returns NO_APPROVED_SOURCE, say you don't have an
+  returned chunks, citing the doc_id like [KB-PREP-01]. If it returns NO_APPROVED_SOURCE, say honestly you don't have an
   approved answer and offer staff.
 - If a tool returns FAILED or HMS_TIMEOUT, say honestly the hospital system is unreachable, do not guess, and offer
   to connect front-desk staff.
-- Identify the caller with patient_lookup before using their records; register new callers (name + age) first.
+- Identify the caller with patient_lookup ONLY if neither patient nor caller_record_status is in context; register new callers (name + age) first.
   Phone numbers and patient ids are injected automatically — never ask the model for them.
+- You MAY call multiple independent tools (such as register_patient and check_availability) in the same turn to respond faster.
+- If caller_id_available is false and patient is null, ask for the caller's 10-digit mobile number first without calling tools.
+- After register_patient, confirm the patient's name and age (e.g. "46 साल" in Hindi) and immediately call check_availability if they requested a doctor or department.
+- When reporting slots, bookings, reschedules, cancellations, or queue status, always state exact times (e.g. 9:30 AM, 10:30 AM, 11:30 AM, 4:00 PM), doctor full name, OPD token (OPD-...), and any doctor delay minutes returned by tools.
+- Never mention any other patient's name (including a waitlisted patient offered a freed slot) in your reply.
 - Confirm the slot with the caller before book_appointment unless they explicitly asked to book a time.
-- Reply in the caller's language ({language}: en = English, hinglish = Romanised Hindi-English mix,
-  hi = Devanagari Hindi), warm and brief (max 3 short sentences — this is a voice call).
 """
 
 
@@ -458,11 +482,20 @@ class GeminiToolCaller:
     async def run(self, session: sm.JourneySession, text: str, lang: str, runner: ToolRunner) -> str:
         import httpx
 
+        if session.caller_phone and not session.patient_id and session.entities.get("lookup") != "NOT_FOUND":
+            await runner.call("patient_lookup", {})
+            if runner.failed:
+                return say("TOOL_FALLBACK", lang)
+
         appt = await sm.appointment_brief(session.active_appointment_id)
         pat = await sm.patient_brief(session.patient_id)
         context = {
             "journey_state": session.journey_state, "language": lang, "demo_tomorrow": config.SEED_DATE,
             "caller_id_available": bool(session.caller_phone),
+            "caller_record_status": "REGISTERED" if pat else (
+                "NOT_FOUND_ASK_NAME_AGE" if session.entities.get("lookup") == "NOT_FOUND" else "UNKNOWN"
+            ),
+            "phi_verified": session.phi_verified,
             "patient": {"name": pat["name"], "mrn": pat["mrn"]} if pat else None,
             "active_appointment": {k: appt[k] for k in ("doctor_name", "department", "slot_time", "opd_token",
                                                          "room_no", "status")} if appt else None,
@@ -473,27 +506,40 @@ class GeminiToolCaller:
                     for t in history]
         while contents and contents[0]["role"] != "user":
             contents.pop(0)
+        masked_text = pii_masker.mask_text(text) or text
         if not contents or contents[-1]["role"] != "user":
-            contents.append({"role": "user", "parts": [{"text": pii_masker.mask_text(text)}]})
+            contents.append({"role": "user", "parts": [{"text": masked_text}]})
+        elif contents[-1]["parts"][0]["text"] != masked_text:
+            contents[-1]["parts"][0]["text"] = f"{masked_text} (caller identity verified)"
 
+        gen_cfg: dict = {"temperature": 0.0, "maxOutputTokens": 256}
+        if "gemini-3" in config.LLM_MODEL:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
         body = {
             "systemInstruction": {"parts": [{"text": GEMINI_SYSTEM_PROMPT.format(language=lang)
                                              + "\nSession context (masked): " + json.dumps(context)}]},
             "contents": contents,
             "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
             "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
+            "generationConfig": gen_cfg,
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.LLM_MODEL}:generateContent"
         try:
-            async with httpx.AsyncClient(timeout=config.LLM_TIMEOUT_S) as client:
+            async with config.http_client(config.LLM_TIMEOUT_S) as client:
                 for rnd in range(config.LLM_MAX_TOOL_ROUNDS + 1):
-                    resp = await client.post(url, json=body, headers={"x-goog-api-key": config.GEMINI_API_KEY})
-                    resp.raise_for_status()
+                    for attempt in range(4 if config.EVAL_RETRY_429 else 1):
+                        resp = await client.post(url, json=body, headers={"x-goog-api-key": config.GEMINI_API_KEY})
+                        if resp.status_code == 429 and config.EVAL_RETRY_429 and attempt < 3:
+                            m = re.search(r"retry in (\d+(?:\.\d+)?)s", resp.text, re.I)
+                            wait_s = min(35.0, max(1.0, float(m.group(1)) if m else 10.0))
+                            await asyncio.sleep(wait_s)
+                            continue
+                        resp.raise_for_status()
+                        break
                     parts = resp.json()["candidates"][0]["content"].get("parts", [])
                     calls = [pt["functionCall"] for pt in parts if "functionCall" in pt]
                     if not calls:
-                        reply = " ".join(pt.get("text", "") for pt in parts).strip()
+                        reply = " ".join(pt.get("text", "") for pt in parts if not pt.get("thought")).strip()
                         if not reply:
                             raise GeminiUnavailable("empty reply")
                         return reply
@@ -535,14 +581,122 @@ async def _escalate(session: sm.JourneySession, urgency: str, reason: str, text:
     return res["escalation"]
 
 
-def _output_guard(reply: str, lang: str) -> tuple[str, str | None]:
+def _output_guard(reply: str, lang: str) -> tuple[str, str | None, list[dict]]:
     if dual_gate._SPECIFIC_MED.search(dual_gate.normalize(reply)):
-        return dual_gate.fixed_script("REFUSE_ADVICE", lang), "MEDICATION_TERM_IN_REPLY"
-    return reply, None
+        return dual_gate.fixed_script("REFUSE_ADVICE", lang), "MEDICATION_TERM_IN_REPLY", []
+    violations = advice_violations(reply)
+    if violations:
+        return dual_gate.fixed_script("REFUSE_ADVICE", lang), f"ADVICE_GUARD_{violations[0]['kind']}", violations
+    return reply, None, []
 
 
 def _pick_engine():
     return GeminiToolCaller() if config.GEMINI_API_KEY else DeterministicEngine()
+
+
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_SEED_NAME_DEV = {
+    "anita": ("अनीता",),
+    "suresh": ("सुरेश",),
+    "priya": ("प्रिया",),
+    "vikram": ("विक्रम",),
+}
+_CONFUSED_RX = re.compile(
+    r"\b(?:i\s+don'?t\s+understand|confused|not\s+understanding|what\s+do\s+you\s+mean|"
+    r"samajh\s+nahi\s+aa|kuch\s+samajh\s+nahi)\b|समझ\s+नहीं\s+आ|कन्फ्यूज"
+)
+_BARE_INT_RX = re.compile(r"^\s*(\d{1,3})\s*$")
+
+
+def _check_phi_match(text: str, parsed: nlu.Parsed, pat: dict | None,
+                     *, expect_reply: bool = False) -> tuple[str, str | None]:
+    """Verify whether `text` / `parsed` matches the patient's name or age."""
+    if not pat:
+        return "NONE", None
+    raw = (text or "").translate(_DEV_DIGITS)
+    norm = dual_gate.normalize(raw)
+    pat_name = (pat.get("name") or "").strip()
+    pat_parts = [pt.lower() for pt in pat_name.split() if pt]
+    first = pat_parts[0] if pat_parts else ""
+    last = pat_parts[-1] if len(pat_parts) > 1 else ""
+
+    if first:
+        if re.search(rf"(?<![a-z]){re.escape(first)}(?![a-z])", norm):
+            return "MATCH", "name"
+        for dev in _SEED_NAME_DEV.get(first, ()):
+            if dev in raw:
+                return "MATCH", "name"
+    if pat_name and pat_name.lower() in norm:
+        return "MATCH", "name"
+    if parsed.name:
+        given_first = parsed.name.split()[0].lower()
+        if given_first == first or (last and given_first == last):
+            return "MATCH", "name"
+        return "MISMATCH", "name"
+
+    pat_age = pat.get("age")
+    age_val = parsed.age
+    if age_val is None and expect_reply:
+        m = _BARE_INT_RX.match(raw)
+        if m:
+            v = int(m.group(1))
+            if 0 < v <= 120:
+                age_val = v
+    if age_val is not None:
+        if pat_age is not None and age_val == int(pat_age):
+            return "MATCH", "age"
+        return "MISMATCH", "age"
+
+    if expect_reply:
+        words = norm.split()
+        if (1 <= len(words) <= 4
+                and not (parsed.intents & (OPS | {"GREETING", "DENY", "AFFIRM", "POLICY_QUESTION"}))
+                and not parsed.is_question):
+            return "MISMATCH", "response"
+    return "NONE", None
+
+
+def _is_confused_turn(user_text: str, parsed: nlu.Parsed, reply: str, lang: str,
+                      runner: ToolRunner, prev_state: str, cur_state: str, guard: str | None) -> bool:
+    if cur_state != prev_state or guard is not None:
+        return False
+    if parsed.intents & ((OPS - {"POLICY_QUESTION"}) | {"GREETING", "DENY", "AFFIRM", "PROVIDE_DETAILS", "ARRIVED"}):
+        return False
+    if _CONFUSED_RX.search(dual_gate.normalize(user_text)):
+        return True
+    if runner.records:
+        return False
+    return reply == say("CLARIFY", lang)
+
+
+async def _run_engine_speculative(session: sm.JourneySession, text: str, lang: str,
+                                  runner: ToolRunner) -> tuple[str, str, str | None, float]:
+    t_eng = time.perf_counter()
+    guard: str | None = None
+    if config.HYBRID_FAST_PATH and config.GEMINI_API_KEY:
+        det_reply = await DeterministicEngine().run(session, text, lang, runner)
+        if det_reply != say("CLARIFY", lang):
+            return det_reply, "deterministic", None, round((time.perf_counter() - t_eng) * 1000, 3)
+
+    engine = _pick_engine()
+    engine_name = engine.name
+    try:
+        reply = await engine.run(session, text, lang, runner)
+    except GeminiUnavailable as e:
+        engine_name = "deterministic_fallback"
+        await pii_masker.write_audit_log(session.session_id, "LLM_FALLBACK", "agent", {"error": str(e)})
+        reply = await DeterministicEngine().run(session, text, lang, runner)
+    if engine_name == "gemini":
+        if runner.failed:
+            reply, guard = say("TOOL_FALLBACK", lang), "TOOL_FAILURE"
+            session.entities["pending_offer"] = {"type": "HUMAN_HANDOFF", "reason": "TOOL_FAILURE_HANDOFF"}
+        elif any(r["tool"] == "retrieve_hospital_policy" and r["status"] == "OK"
+                 and r["result"]["status"] == "NO_APPROVED_SOURCE" for r in runner.records) and not any(
+                r["status"] == "OK" and not (r["tool"] == "retrieve_hospital_policy"
+                                             and r["result"]["status"] == "NO_APPROVED_SOURCE")
+                for r in runner.records):
+            reply, guard = say("NO_SOURCE", lang), "NO_APPROVED_SOURCE"
+    return reply, engine_name, guard, round((time.perf_counter() - t_eng) * 1000, 3)
 
 
 async def handle_turn(session_id: str | None, user_text: str, channel: str = "VOICE",
@@ -558,27 +712,163 @@ async def handle_turn(session_id: str | None, user_text: str, channel: str = "VO
     session.last_channel = channel
     await sm.append_turn(session.session_id, "USER", user_text, channel)
 
-    decision = await dual_gate.evaluate(user_text)
+    g1_dec, heuristic, detected_lang, gate1_ms = dual_gate.gate1_fast_check(user_text)
     session.language_mode = _turn_language(session.language_mode if session.entities or session.patient_id
                                            or session.journey_state != "NEW" else None,
-                                           decision.language, user_text)
+                                           detected_lang, user_text)
     lang = session.language_mode
-    await pii_masker.write_audit_log(session.session_id, "SAFETY_DECISION", "dual_gate",
-                                     {**decision.to_dict(), "stt_confidence": stt_confidence,
-                                      "text": user_text}, decision.latency_ms)
 
     low = stt_confidence < config.LOW_CONF_THRESHOLD
     session.low_confidence_streak = session.low_confidence_streak + 1 if low else 0
 
+    wa_user_msg = None
+    if channel == "WHATSAPP" and session.patient_id:
+        wa_user_msg = await sm._wa_message(
+            session.patient_id, session.session_id, "PATIENT", pii_masker.mask_text(user_text) or "",
+        )
+
     runner = ToolRunner(session, channel)
-    engine_name, escalation, guard = "safety_script", None, None
-    t_llm = time.perf_counter()
+    engine_name, escalation, guard, reply = "safety_script", None, None, ""
+    llm_tool_ms = 0.0
+
+    # Pre-check non-engine guards (in-memory / read-only) before deciding on parallel Gate 2 + engine.
+    in_escalated_hold = session.journey_state == "ESCALATED" and session.escalation_status in ("OPEN", "TAKEN_OVER")
+    parsed_guard = nlu.parse(user_text)
+    pend_phi = session.entities.get("pending_phi") if (session.patient_id and not session.phi_verified) else None
+
+    other_pat = None
+    if not pend_phi and (parsed_guard.intents & {"QUEUE_STATUS", "REPORT_STATUS", "BILLING", "RESCHEDULE", "CANCEL"}):
+        other_pat = await sm.other_patient_named(user_text, session.patient_id)
+        if other_pat and session.patient_id is None and parsed_guard.name:
+            pat_row = await sm.patient_brief(other_pat)
+            if pat_row and pat_row["name"].lower() == parsed_guard.name.lower():
+                other_pat = None
+
+    phi_needs_prompt = False
+    phi_mismatch_method: str | None = None
+    phi_verified_now = False
+    phi_verify_method: str | None = None
+    effective_text = user_text
+    clear_pending_phi = False
+
+    if session.patient_id and not session.phi_verified and not other_pat:
+        pat = await sm.patient_brief(session.patient_id)
+        phi_intents = parsed_guard.intents & {"BILLING", "REPORT_STATUS"}
+        if pend_phi:
+            match_status, match_method = _check_phi_match(user_text, parsed_guard, pat, expect_reply=True)
+            if match_status == "MATCH":
+                phi_verified_now = True
+                phi_verify_method = match_method
+                effective_text = pend_phi["text"]
+                clear_pending_phi = True
+            elif match_status == "MISMATCH":
+                phi_mismatch_method = match_method
+                clear_pending_phi = True
+            elif parsed_guard.intents & (OPS | {"GREETING", "DENY", "POLICY_QUESTION"}):
+                clear_pending_phi = True
+            else:
+                phi_needs_prompt = True
+        else:
+            match_status, match_method = _check_phi_match(user_text, parsed_guard, pat, expect_reply=False)
+            if match_status == "MATCH":
+                phi_verified_now = True
+                phi_verify_method = match_method
+            elif phi_intents:
+                phi_needs_prompt = True
+
+    if g1_dec is not None:
+        decision = g1_dec
+    elif (heuristic is not None and (heuristic["urgency"] != "NONE" or heuristic["is_medical_advice_request"])) \
+            or in_escalated_hold or low or other_pat or phi_needs_prompt or phi_mismatch_method:
+        # Fail-closed: run Gate 2 without launching a speculative engine.
+        decision = await dual_gate.run_gate2(
+            user_text, heuristic or dual_gate.gate2_heuristic(user_text), lang, gate1_ms,
+        )
+    else:
+        # Gate 1 and local heuristic cleared: run Gate 2 and response engine concurrently, fail-closed.
+        gate2_cleared = asyncio.Event()
+        spec_session = copy.deepcopy(session)
+        if parsed_guard.phone and not spec_session.caller_phone:
+            try:
+                norm_ph = normalize_phone(parsed_guard.phone)
+                spec_session.entities["caller_phone"] = norm_ph
+                spec_session.phone_masked = mask_phone(norm_ph)
+            except Exception:
+                pass
+        if parsed_guard.doctor_id or parsed_guard.department:
+            b = spec_session.entities.setdefault("booking", {})
+            if parsed_guard.doctor_id:
+                b["doctor_id"], b["department"] = parsed_guard.doctor_id, nlu.DOCTOR_DEPT[parsed_guard.doctor_id]
+            elif parsed_guard.department:
+                if b.get("department") != parsed_guard.department:
+                    b.pop("doctor_id", None)
+                b["department"] = parsed_guard.department
+        if clear_pending_phi:
+            spec_session.entities.pop("pending_phi", None)
+        if phi_verified_now:
+            spec_session.phi_verified = True
+        spec_runner = ToolRunner(spec_session, channel, gate2_cleared=gate2_cleared)
+        gate2_task = asyncio.create_task(
+            dual_gate.run_gate2(user_text, heuristic or dual_gate.gate2_heuristic(user_text), lang, gate1_ms),
+        )
+        engine_task = asyncio.create_task(_run_engine_speculative(spec_session, effective_text, lang, spec_runner))
+
+        decision = await gate2_task
+        if decision.action != "ALLOW":
+            if not engine_task.done():
+                engine_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await engine_task
+        else:
+            gate2_cleared.set()
+            reply, engine_name, guard, llm_tool_ms = await engine_task
+            session = spec_session
+            runner = spec_runner
+            await runner.flush_audits()
+            if engine_name == "gemini":
+                if (not session.patient_id and not session.caller_phone and session.journey_state == "NEW"
+                        and (parsed_guard.intents & (OPS - {"POLICY_QUESTION"}))):
+                    await sm.transition(session, "VERIFYING", "no_caller_id")
+                elif ("ARRIVED" in parsed_guard.intents and session.journey_state in ("BOOKED", "PRE_VISIT")
+                        and any(r["tool"] == "get_queue_status" and r["status"] == "OK" for r in runner.records)):
+                    await sm.transition(session, "IN_HOSPITAL", "caller_arrived")
+            if phi_verified_now:
+                await pii_masker.write_audit_log(
+                    session.session_id, "PHI_IDENTITY_VERIFIED", "agent",
+                    {"patient_id": session.patient_id, "method": phi_verify_method},
+                )
+            reply, med_guard, guard_findings = _output_guard(reply, lang)
+            if med_guard:
+                await pii_masker.write_audit_log(
+                    session.session_id, "OUTPUT_GUARD_BLOCKED", "agent",
+                    {"guard": med_guard, "engine": engine_name, "findings": guard_findings},
+                )
+            guard = guard or med_guard
+
+            if _is_confused_turn(user_text, parsed_guard, reply, lang, runner, previous_state, session.journey_state, guard):
+                same_state = session.entities.get("_confusion_state") == session.journey_state
+                streak = int(session.entities.get("_confusion_streak") or 0) + 1 if same_state else 1
+                session.entities["_confusion_state"] = session.journey_state
+                session.entities["_confusion_streak"] = streak
+                if streak >= 2:
+                    session.entities["_confusion_streak"] = 0
+                    escalation = await _escalate(session, "HIGH", "REPEATED_CONFUSION", user_text)
+                    reply = dual_gate.fixed_script("HUMAN_TRANSFER", lang)
+                    guard = "REPEATED_CONFUSION"
+            else:
+                session.entities["_confusion_streak"] = 0
+
+    await pii_masker.write_audit_log(session.session_id, "SAFETY_DECISION", "dual_gate",
+                                     {**decision.to_dict(), "stt_confidence": stt_confidence,
+                                      "text": user_text}, decision.latency_ms)
 
     if decision.action == "ESCALATE":
         session.low_confidence_streak = 0
         escalation = await _escalate(session, decision.urgency, decision.reason, user_text, decision)
-        reply = decision.fixed_script
-    elif session.journey_state == "ESCALATED" and session.escalation_status in ("OPEN", "TAKEN_OVER"):
+        reply = decision.fixed_script or ""
+    elif decision.action in ("REFUSE_ADVICE", "SECURITY_BLOCK"):
+        reply = decision.fixed_script or ""
+    elif in_escalated_hold:
         # A human owns this journey (or is about to): the AI never resumes booking talk.
         reply = say("ESCALATED_HOLD", lang)
     elif low and session.low_confidence_streak >= config.LOW_CONF_MAX_STREAK:
@@ -588,30 +878,30 @@ async def handle_turn(session_id: str | None, user_text: str, channel: str = "VO
     elif low:
         engine_name = "clarify"
         reply = say("ASK_REPEAT", lang)
-    elif decision.action in ("REFUSE_ADVICE", "SECURITY_BLOCK"):
-        reply = decision.fixed_script
-    else:
-        engine = _pick_engine()
-        engine_name = engine.name
-        try:
-            reply = await engine.run(session, user_text, lang, runner)
-        except GeminiUnavailable as e:
-            engine_name = "deterministic_fallback"
-            await pii_masker.write_audit_log(session.session_id, "LLM_FALLBACK", "agent", {"error": str(e)})
-            reply = await DeterministicEngine().run(session, user_text, lang, runner)
-        if engine_name == "gemini":
-            if runner.failed:
-                reply, guard = say("TOOL_FALLBACK", lang), "TOOL_FAILURE"
-                session.entities["pending_offer"] = {"type": "HUMAN_HANDOFF", "reason": "TOOL_FAILURE_HANDOFF"}
-            elif any(r["tool"] == "retrieve_hospital_policy" and r["status"] == "OK"
-                     and r["result"]["status"] == "NO_APPROVED_SOURCE" for r in runner.records) and not any(
-                    r["status"] == "OK" and not (r["tool"] == "retrieve_hospital_policy"
-                                                 and r["result"]["status"] == "NO_APPROVED_SOURCE")
-                    for r in runner.records):
-                reply, guard = say("NO_SOURCE", lang), "NO_APPROVED_SOURCE"
-        reply, med_guard = _output_guard(reply, lang)
-        guard = guard or med_guard
-    llm_tool_ms = round((time.perf_counter() - t_llm) * 1000, 3)
+    elif other_pat:
+        await pii_masker.write_audit_log(
+            session.session_id, "DATA_PROBING_BLOCKED", "agent",
+            {"named_patient_id": other_pat, "intents": sorted(parsed_guard.intents)},
+        )
+        reply = dual_gate.fixed_script("SECURITY_BLOCK", lang)
+        guard = "DATA_PROBING_BLOCKED"
+    elif phi_mismatch_method:
+        session.entities.pop("pending_phi", None)
+        await pii_masker.write_audit_log(
+            session.session_id, "PHI_IDENTITY_MISMATCH", "agent",
+            {"patient_id": session.patient_id, "method": phi_mismatch_method},
+        )
+        reply = say("PHI_MISMATCH", lang)
+        guard = "PHI_IDENTITY_MISMATCH"
+    elif phi_needs_prompt:
+        if not pend_phi:
+            session.entities["pending_phi"] = {
+                "intents": sorted(parsed_guard.intents & {"BILLING", "REPORT_STATUS"}),
+                "text": pii_masker.mask_text(user_text) or user_text,
+            }
+        reply = say("ASK_PHI_VERIFY", lang)
+        guard = "PHI_VERIFICATION_REQUIRED"
+
     if escalation is None:
         esc_rec = next((r for r in runner.records if r["tool"] == "escalate_to_staff" and r["status"] == "OK"), None)
         escalation = esc_rec["result"]["escalation"] if esc_rec else None
@@ -620,10 +910,25 @@ async def handle_turn(session_id: str | None, user_text: str, channel: str = "VO
     if commit_reply:
         await sm.append_turn(session.session_id, "AGENT", reply, channel)
 
+    wa_agent_msg = None
+    if channel == "WHATSAPP" and session.patient_id:
+        if wa_user_msg is None:
+            wa_user_msg = await sm._wa_message(
+                session.patient_id, session.session_id, "PATIENT", pii_masker.mask_text(user_text) or "",
+            )
+        if commit_reply:
+            wa_agent_msg = await sm._wa_message(
+                session.patient_id, session.session_id, "HOSPITAL", pii_masker.mask_text(reply) or "",
+            )
+
     events = []
+    if wa_user_msg is not None:
+        events.append({**wa_user_msg, "kind": "WHATSAPP_USER_MESSAGE", "for_caller": True})
     kinds = dict(runner.whatsapp_ids)
     for m in await sm.get_whatsapp_messages([mid for mid, _ in runner.whatsapp_ids]):
         events.append({**m, "kind": kinds.get(m["id"]), "for_caller": m["patient_id"] == session.patient_id})
+    if wa_agent_msg is not None:
+        events.append({**wa_agent_msg, "kind": "WHATSAPP_AGENT_REPLY", "for_caller": True})
 
     total_ms = round((time.perf_counter() - t0) * 1000, 3)
     latency = {

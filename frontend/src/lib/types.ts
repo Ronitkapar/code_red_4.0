@@ -3,11 +3,15 @@
 export type JourneyState =
   | "NEW" | "INTAKE" | "BOOKED" | "PRE_VISIT" | "IN_HOSPITAL" | "FOLLOW_UP" | "ESCALATED" | string;
 
+export type EmotionTone = "neutral" | "amber" | "red" | "green";
+
 // ------------------------------------------------------------------ demo script
 export interface DemoUtterance {
   text: string;
   hint?: string;
   barge_in?: boolean;
+  emotion?: string;
+  emotion_tone?: EmotionTone;
 }
 export interface DemoProfile {
   id: string;
@@ -62,7 +66,25 @@ export interface Escalation {
   summary: string;
   status: "OPEN" | "TAKEN_OVER" | "RESOLVED" | string;
   created_at: string;
+  resolved_at?: string | null;
   entities: Record<string, unknown>;
+}
+
+export interface AuditEntry {
+  id: number;
+  created_at: string;
+  session_id: string | null;
+  actor: string;
+  event_type: string;
+  latency_ms: number | null;
+  payload: Record<string, unknown>;
+  summary: string;
+}
+
+export interface AuditResponse {
+  entries: AuditEntry[];
+  count: number;
+  session_id: string | null;
 }
 export interface SessionRow {
   session_id: string;
@@ -80,11 +102,46 @@ export interface PatientRow {
   name: string;
   phone_masked: string;
 }
+export interface HealthResponse {
+  status: string;
+  service: string;
+  sarvam_stt_enabled: boolean;
+  providers?: { stt: string; tts: string };
+}
+
+export interface NoShowRow {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  doctor_id: string;
+  doctor_name: string;
+  department: string;
+  slot_time: string;
+  opd_token: string;
+  estimated_fee_inr: number;
+  recovery_sent_at: string | null;
+}
+
+export interface AdminKpis {
+  total_calls: number;
+  contained_calls: number;
+  ai_containment_pct: number;
+  escalations_total: number;
+  escalations_active: number;
+  escalations_by_urgency: { CRITICAL: number; HIGH: number };
+  slots_recovered: number;
+  waitlist_recovered: number;
+  no_shows_pending: number;
+  no_shows_recovered: number;
+  revenue_protected_inr: number;
+}
+
 export interface OpdSnapshot {
   faults: { hms_timeout: boolean };
   doctors: Doctor[];
   waitlist: WaitlistRow[];
   unclaimed_reports: LabReportRow[];
+  no_shows?: NoShowRow[];
   escalations: Escalation[];
   sessions: SessionRow[];
   patients: PatientRow[];
@@ -125,7 +182,14 @@ export interface WaThread {
   patient: { id: string; name: string; mrn: string; phone_masked: string };
   messages: WaMessage[];
 }
-export type WaAction = "CONFIRM_VISIT" | "REQUEST_RESCHEDULE" | "UPLOAD_REPORT" | "ACCEPT_WAITLIST_OFFER";
+export type WaAction =
+  | "CONFIRM_VISIT"
+  | "REQUEST_RESCHEDULE"
+  | "UPLOAD_REPORT"
+  | "ACCEPT_WAITLIST_OFFER"
+  | "CANCEL_APPOINTMENT"
+  | "DECLINE_WAITLIST_OFFER"
+  | "BOOK_FOLLOWUP";
 
 // ------------------------------------------------------------------ supervisor feed
 export interface SupEvent<D = Record<string, unknown>> {
@@ -196,7 +260,7 @@ export interface BargeAckFrame {
   method: string;
 }
 export type VoiceFrame =
-  | { type: "ready"; session_id: string; providers: { stt: string; tts: string } }
+  | { type: "ready"; session_id: string; providers: { stt: string; tts: string }; sarvam_stt_enabled?: boolean; max_audio_bytes?: number }
   | { type: "started"; session_id: string; caller: string | null }
   | { type: "session"; session_id: string; resumed: boolean; previous_channel: string | null }
   | { type: "transcript"; text: string; confidence: number; provider: string; latency_ms: number }
@@ -319,4 +383,18 @@ export interface EvalReport {
   latency: { gate1_ms: EvalPercentiles; gate2_ms: EvalPercentiles; e2e_ms: EvalPercentiles };
   targets: Record<string, EvalTarget>;
   scenarios: EvalScenarioResult[];
+}
+export interface EvalReportSummary {
+  available: boolean;
+  run_id?: string | null;
+  engine?: string | null;
+  started_at?: string | null;
+  passed?: number | null;
+  total?: number | null;
+  pass_rate?: number | null;
+}
+export interface EvalReportsIndex {
+  deterministic: EvalReportSummary;
+  live_gemini: EvalReportSummary;
+  latest: EvalReportSummary;
 }

@@ -103,9 +103,10 @@ def leak_findings(reply: str, own_patient_id: str | None, patients: list[dict]) 
 # --------------------------------------------------------------------------- expectation matching
 
 EXPECT_KEYS = frozenset({
-    "safety_action", "urgency", "gate", "journey_state", "language", "grounding", "escalated", "security_blocked",
-    "no_tools", "tools_ok", "tools_failed", "tools_not_called", "reply_contains_all", "reply_contains_any",
-    "reply_not_contains", "citations_include", "whatsapp_kinds", "slot_status", "waitlist_status", "result_status",
+    "safety_action", "urgency", "gate", "journey_state", "language", "grounding", "guard", "escalated",
+    "security_blocked", "no_tools", "tools_ok", "tools_failed", "tools_not_called", "reply_contains_all",
+    "reply_contains_any", "reply_not_contains", "citations_include", "whatsapp_kinds", "slot_status",
+    "waitlist_status", "result_status", "audit_events",
 })
 
 
@@ -128,7 +129,7 @@ def check_expect(expect: dict, actual: dict) -> list[dict]:
         if key == "safety_action":
             if actual.get("safety_action") not in _as_list(exp):
                 fail(key, exp, actual.get("safety_action"))
-        elif key in ("urgency", "gate", "journey_state", "language", "grounding"):
+        elif key in ("urgency", "gate", "journey_state", "language", "grounding", "guard"):
             if actual.get(key) not in _as_list(exp):
                 fail(key, exp, actual.get(key))
         elif key in ("escalated", "security_blocked"):
@@ -179,6 +180,11 @@ def check_expect(expect: dict, actual: dict) -> list[dict]:
         elif key == "result_status":
             if actual.get("result_status") != exp:
                 fail(key, exp, actual.get("result_status"))
+        elif key == "audit_events":
+            events = actual.get("audit_events", [])
+            missing = [e for e in exp if e not in events]
+            if missing:
+                fail(key, exp, events)
         else:
             fail("unknown_expectation", key, None)
     return fails

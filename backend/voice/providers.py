@@ -9,7 +9,9 @@ Any Sarvam error raises ProviderUnavailable; the gateway falls back to the brows
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import io
 import re
 import time
@@ -62,10 +64,17 @@ def bcp47(lang: str | None) -> str:
 
 
 def split_sentences(text: str) -> list[str]:
-    """Split a reply into speakable sentences. Joining them with single spaces gives back the
-    whitespace-normalised reply, which barge-in reconciliation relies on."""
+    """Split a reply into speakable sentences without breaking common titles (Dr., Mr., etc.).
+
+    Joining them with single spaces gives back the whitespace-normalised reply, which barge-in
+    reconciliation relies on.
+    """
     norm = " ".join((text or "").split())
-    parts = [p.strip() for p in re.split(r"(?<=[.?!।])\s+", norm) if p.strip()]
+    parts = [
+        p.strip()
+        for p in re.split(r"(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bRs\.)(?<!\bMrs\.)(?<=[.?!।])\s+", norm)
+        if p.strip()
+    ]
     return parts or ([norm] if norm else [])
 
 
@@ -106,6 +115,44 @@ def _sarvam_headers() -> dict:
     return {"api-subscription-key": config.SARVAM_API_KEY}
 
 
+def _split_first_short(text: str, limit: int = 34) -> list[str]:
+    """Split an overly long first chunk at a word boundary <= limit so TTFA stays under ~700 ms."""
+    if len(text) <= limit:
+        return [text]
+    cut = text.rfind(" ", 0, limit + 1)
+    if cut >= 14 and text[:cut].endswith(("Dr.", "Mr.", "Mrs.", "Ms.", "Rs.")):
+        prev = text.rfind(" ", 0, cut)
+        if prev >= 14:
+            cut = prev
+    if cut < 14:
+        return [text]
+    return [text[:cut], text[cut + 1 :]]
+
+
+def _tts_chunks(text: str, max_chars: int = 72) -> list[str]:
+    """Split sentences further at natural pauses when long so first TTS audio byte arrives fast."""
+    out: list[str] = []
+    for sent in split_sentences(text):
+        if len(sent) <= max_chars:
+            out.append(sent)
+            continue
+        clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+|\s+(?=—\s)", sent) if c.strip()]
+        buf = ""
+        for cl in clauses:
+            if not buf:
+                buf = cl
+            elif len(buf) + 1 + len(cl) <= max_chars or len(buf) < 18:
+                buf = f"{buf} {cl}"
+            else:
+                out.append(buf)
+                buf = cl
+        if buf:
+            out.append(buf)
+    if out and len(out[0]) > 68:
+        out = _split_first_short(out[0], 58) + out[1:]
+    return out
+
+
 class SarvamSTTAdapter:
     name = "sarvam"
     available_stt = True
@@ -114,9 +161,9 @@ class SarvamSTTAdapter:
         t0 = time.perf_counter()
         mime = mime or "audio/wav"
         ext = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/webm": "webm", "audio/ogg": "ogg",
-               "audio/mpeg": "mp3", "audio/mp3": "mp3"}.get(mime.split(";")[0], "wav")
+               "audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/mp3": "mp3"}.get(mime.split(";")[0], "wav")
         try:
-            async with httpx.AsyncClient(timeout=config.SARVAM_TIMEOUT_S) as client:
+            async with config.http_client(config.SARVAM_TIMEOUT_S) as client:
                 r = await client.post(
                     f"{config.SARVAM_BASE_URL}/speech-to-text",
                     headers=_sarvam_headers(),
@@ -126,6 +173,8 @@ class SarvamSTTAdapter:
                 r.raise_for_status()
                 body = r.json()
             text = (body.get("transcript") or "").strip()
+        except httpx.HTTPStatusError as e:
+            raise ProviderUnavailable(f"SARVAM_STT:HTTP_{e.response.status_code}") from e
         except Exception as e:  # network, quota, auth, malformed
             raise ProviderUnavailable(f"SARVAM_STT:{type(e).__name__}") from e
         return STTResult(text=text, confidence=SARVAM_ASSUMED_CONFIDENCE if text else 0.0,
@@ -137,25 +186,54 @@ class SarvamTTSAdapter:
     name = "sarvam"
 
     async def synthesize(self, text: str, lang: str | None) -> AsyncIterator[TTSSegment]:
-        """One request per sentence so the first sentence can play while the rest is synthesised."""
+        """Yield the first short chunk immediately for low TTFA, prefetching remaining chunks in parallel."""
         target = bcp47(lang)
-        async with httpx.AsyncClient(timeout=config.SARVAM_TIMEOUT_S) as client:
-            for sentence in split_sentences(text):
+        chunks = _tts_chunks(text)
+        if not chunks:
+            return
+
+        async with config.http_client(config.SARVAM_TIMEOUT_S) as client:
+            async def synth_one(chunk: str) -> TTSSegment:
                 try:
                     r = await client.post(
                         f"{config.SARVAM_BASE_URL}/text-to-speech",
                         headers=_sarvam_headers(),
-                        json={"text": sentence, "target_language_code": target,
-                              "speaker": config.SARVAM_TTS_SPEAKER, "model": config.SARVAM_TTS_MODEL},
+                        json={
+                            "text": chunk,
+                            "target_language_code": target,
+                            "speaker": config.SARVAM_TTS_SPEAKER,
+                            "model": config.SARVAM_TTS_MODEL,
+                            "speech_sample_rate": config.SARVAM_TTS_SAMPLE_RATE,
+                            "pace": config.SARVAM_TTS_PACE,
+                            "temperature": config.SARVAM_TTS_TEMPERATURE,
+                        },
                     )
                     r.raise_for_status()
                     audio_b64 = r.json()["audios"][0]
                     audio = base64.b64decode(audio_b64)
+                except httpx.HTTPStatusError as e:
+                    raise ProviderUnavailable(f"SARVAM_TTS:HTTP_{e.response.status_code}") from e
                 except Exception as e:
                     raise ProviderUnavailable(f"SARVAM_TTS:{type(e).__name__}") from e
-                yield TTSSegment(text=sentence, audio_b64=audio_b64, mime="audio/wav",
-                                 duration_ms=wav_duration_ms(audio) or estimate_duration_ms(sentence, lang),
-                                 provider=self.name, lang=target)
+                return TTSSegment(
+                    text=chunk, audio_b64=audio_b64, mime="audio/wav",
+                    duration_ms=wav_duration_ms(audio) or estimate_duration_ms(chunk, lang),
+                    provider=self.name, lang=target,
+                )
+
+            yield await synth_one(chunks[0])
+            if len(chunks) == 1:
+                return
+            tasks = [asyncio.create_task(synth_one(c)) for c in chunks[1:]]
+            try:
+                for task in tasks:
+                    yield await task
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await task
 
 
 # --------------------------------------------------------------------------- selection

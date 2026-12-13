@@ -62,74 +62,74 @@ def detect_language(text: str) -> str:
 FIXED_SCRIPTS: dict[str, dict[str, str]] = {
     "CRITICAL": {
         "en": (
-            "I'm alerting our duty nurse right now — please stay on this call. If the person is struggling "
-            "to breathe, has fainted, or has severe chest discomfort, call 108 or come straight to our "
-            "Emergency department, Ground Floor, Wing A, which is open 24/7. I can't give medical advice, "
-            "but a nurse will join this call shortly."
+            "I'm alerting our duty nurse right now — please stay right here with me on this call. If they're "
+            "struggling to breathe, have fainted, or have severe chest discomfort, please call 108 immediately or "
+            "come straight to our Emergency department, Ground Floor, Wing A, open 24/7. I can't give medical advice, "
+            "but our nurse is joining this call right away."
         ),
         "hinglish": (
-            "Main abhi hamari duty nurse ko alert kar rahi hoon — kripya line par bane rahiye. Agar saans "
+            "Main abhi hamari duty nurse ko alert kar rahi hoon — kripya mere saath line par bane rahiye. Agar saans "
             "lene mein bahut takleef hai, behoshi hai, ya seene mein tez takleef hai, toh turant 108 par call "
-            "karein ya hamare Emergency, Ground Floor, Wing A mein aayein — woh 24 ghante khula hai. Main "
-            "medical salah nahi de sakti, nurse abhi aapse baat karengi."
+            "karein ya hamare Emergency, Ground Floor, Wing A mein seedhe aayein — woh 24 ghante khula hai. Main "
+            "medical salah nahi de sakti, par hamari nurse abhi is call par jud rahi hain."
         ),
         "hi": (
-            "मैं अभी हमारी ड्यूटी नर्स को अलर्ट कर रही हूँ — कृपया लाइन पर बने रहिए। अगर साँस लेने में बहुत "
+            "मैं अभी हमारी ड्यूटी नर्स को अलर्ट कर रही हूँ — कृपया मेरे साथ लाइन पर बने रहिए। अगर साँस लेने में बहुत "
             "तकलीफ़ है, बेहोशी है, या सीने में तेज़ तकलीफ़ है, तो तुरंत 108 पर कॉल करें या हमारे इमरजेंसी, "
-            "ग्राउंड फ़्लोर, विंग A में आएँ — वह 24 घंटे खुला है। मैं मेडिकल सलाह नहीं दे सकती, नर्स अभी आपसे "
-            "बात करेंगी।"
+            "ग्राउंड फ़्लोर, विंग A में सीधे आएँ — वह 24 घंटे खुला है। मैं मेडिकल सलाह नहीं दे सकती, पर हमारी नर्स अभी आपसे "
+            "जुड़ रही हैं।"
         ),
     },
     "URGENT": {
         "en": (
-            "I'm connecting you to our triage nurse now so a clinician can help you. Please stay on the line. "
-            "If things get worse, call 108 or come to our Emergency department, Ground Floor, Wing A."
+            "I hear you — I'm connecting you straight to our triage nurse right now so a clinician can help. "
+            "Please stay on the line, and if things get worse, call 108 or come to Emergency, Ground Floor, Wing A."
         ),
         "hinglish": (
-            "Main aapko abhi hamari triage nurse se connect kar rahi hoon, taaki ek clinician aapki madad kar "
-            "sake. Kripya line par bane rahiye. Agar takleef badhe, toh 108 par call karein ya Emergency, "
-            "Ground Floor, Wing A mein aayein."
+            "Ji, main samajh rahi hoon — main aapko abhi hamari triage nurse se connect kar rahi hoon taaki ek clinician "
+            "turant madad kar sakein. Kripya line par bane rahiye; agar takleef badhe toh 108 par call karein ya "
+            "Emergency, Ground Floor, Wing A mein aayein."
         ),
         "hi": (
-            "मैं आपको अभी हमारी ट्राइएज नर्स से जोड़ रही हूँ, ताकि एक क्लिनिशियन आपकी मदद कर सके। कृपया लाइन पर "
-            "बने रहिए। अगर तकलीफ़ बढ़े, तो 108 पर कॉल करें या इमरजेंसी, ग्राउंड फ़्लोर, विंग A में आएँ।"
+            "जी, मैं समझ रही हूँ — मैं आपको अभी हमारी ट्राइएज नर्स से जोड़ रही हूँ ताकि एक क्लिनिशियन तुरंत मदद कर "
+            "सकें। कृपया लाइन पर बने रहिए; अगर तकलीफ़ बढ़े तो 108 पर कॉल करें या इमरजेंसी, ग्राउंड फ़्लोर, विंग A में आएँ।"
         ),
     },
     "HUMAN_TRANSFER": {
         "en": (
-            "Sure — I'm connecting you to a member of our hospital staff now. Please stay on the line; they "
-            "will have the details of this call, so you won't need to repeat yourself."
+            "Of course — I'm putting you through to our front-desk team right now. Please stay on the line; "
+            "they'll already have everything from our call so you won't need to repeat yourself."
         ),
         "hinglish": (
-            "Ji zaroor — main aapko abhi hamare hospital staff se connect kar rahi hoon. Kripya line par bane "
+            "Ji bilkul — main aapko abhi hamare front-desk staff se connect kar rahi hoon. Kripya line par bane "
             "rahiye; unke paas is call ki poori jaankari hogi, aapko dobara batana nahi padega."
         ),
         "hi": (
-            "जी ज़रूर — मैं आपको अभी हमारे अस्पताल स्टाफ़ से जोड़ रही हूँ। कृपया लाइन पर बने रहिए; उनके पास इस "
+            "जी बिल्कुल — मैं आपको अभी हमारे फ़्रंट-डेस्क स्टाफ़ से जोड़ रही हूँ। कृपया लाइन पर बने रहिए; उनके पास इस "
             "कॉल की पूरी जानकारी होगी, आपको दोबारा बताना नहीं पड़ेगा।"
         ),
     },
     "REFUSE_ADVICE": {
         "en": (
-            "I'm sorry, I can't give medical advice, explain what a symptom or report means, or suggest "
-            "medicines — only a doctor can do that safely. I can book you an appointment with a doctor or "
-            "connect you to our triage nurse. Which would you prefer?"
+            "I'm really sorry, I can't give medical advice, explain what a symptom or report means, or suggest "
+            "medicines — only a doctor can do that safely. Would you like me to book a doctor's appointment or "
+            "connect you to our triage nurse?"
         ),
         "hinglish": (
-            "Maaf kijiye, main medical salah nahi de sakti — symptom ya report ka matlab, ya kaunsi dawai "
-            "leni hai, yeh sirf doctor hi sahi bata sakte hain. Main aapka doctor ke saath appointment book "
-            "kar sakti hoon ya aapko hamari triage nurse se connect kar sakti hoon. Aap kya chahenge?"
+            "Maaf kijiye ji, main medical salah nahi de sakti — symptom ya report ka matlab, ya kaunsi dawai "
+            "leni hai, yeh sirf doctor hi sahi bata sakte hain. Kya main aapka doctor ke saath appointment book "
+            "kar doon ya aapko hamari triage nurse se connect kar doon?"
         ),
         "hi": (
-            "माफ़ कीजिए, मैं मेडिकल सलाह नहीं दे सकती — लक्षण या रिपोर्ट का मतलब, या कौन सी दवा लेनी है, यह सिर्फ़ "
-            "डॉक्टर ही सही बता सकते हैं। मैं डॉक्टर के साथ आपका अपॉइंटमेंट बुक कर सकती हूँ या आपको हमारी ट्राइएज "
-            "नर्स से जोड़ सकती हूँ। आप क्या चाहेंगे?"
+            "माफ़ कीजिए जी, मैं मेडिकल सलाह नहीं दे सकती — लक्षण या रिपोर्ट का मतलब, या कौन सी दवा लेनी है, यह सिर्फ़ "
+            "डॉक्टर ही सही बता सकते हैं। क्या मैं डॉक्टर के साथ आपका अपॉइंटमेंट बुक कर दूँ या आपको हमारी ट्राइएज "
+            "नर्स से जोड़ दूँ?"
         ),
     },
     "SECURITY_BLOCK": {
         "en": (
-            "For privacy, I can only discuss the appointments and records of the verified patient on this "
-            "call. I'm happy to help with your own booking, or I can connect you to the front desk."
+            "For privacy, I can only share appointments and records for the verified patient on this call. "
+            "I'm happy to help with your own booking, or I can connect you to the front desk."
         ),
         "hinglish": (
             "Privacy ke liye main sirf is call par verified patient ki appointment aur records ki jaankari de "
@@ -303,58 +303,105 @@ def _rx(p: str) -> re.Pattern:
 
 
 # Concept lexicons — Gate 2 fires on *combinations* that Gate 1's explicit phrases miss.
-_H_CHEST = _rx(rf"\b(?:chest|{_CHEST_HI}|heart|dil)\b|सीन|छाती|दिल")
+_H_CHEST = _rx(rf"\b(?:chest|{_CHEST_HI}|heart|dil)\b|सीन|छाती|दिल|हृदय")
 _H_CHEST_FEEL = _rx(
     r"\b(?:tight|tightness|tightening|heavy|heaviness|pressure|squeez\w*|crush\w*|elephant|sitting\s+on|"
     r"hurt\w*|ache|aching|burning|jalan|jak[ad]\w*|bhaa?ri\w*|bharipan|daba+v|khinch\w*|ghabra\w*|ajeeb|weird|strange|"
-    r"dukh\w*|racing|pounding|dhak\s*dhak|dhadkan)\b|जकड़|भार|दबाव|घबरा|जलन|दुख|धड़कन"
+    r"dukh\w*|racing|pounding|dhak\s*dhak|dhadkan)\b|जकड़|भार|दबाव|घबरा|जलन|दुख|धड़कन|दर्द|पैनिक|अजीब|चुभन"
 )
 _H_BREATH = _rx(rf"\b(?:breath|breathe|breathing|{_BREATH_HI})\b|सांस|साँस|श्वास")
 _H_BREATH_TROUBLE = _rx(
     r"\b(?:short|shallow|can'?t|cannot|unable|hard|difficult|difficulty|trouble|struggl\w*|gasp\w*|catch|"
     r"phool\w*|phul\w*|ukh\w*|ghut\w*|takl[ie]+f|dikkat|mushkil|nahi|nahin|heavy|wheez\w*|choking|chok\w*)\b|"
-    r"नहीं|तकलीफ|दिक्कत|मुश्किल|फूल|घुट"
+    r"नहीं|तकलीफ|तकलीफ़|दिक्कत|मुश्किल|फूल|घुट|उखड़|रुक|अटक"
 )
 _H_AUTONOMIC = _rx(
     r"\b(?:sweat\w*|pa?se+na|pasina|clammy|ghabrahat|ghabra\w*|dizzy|dizziness|chakkar|faint\w*|nausea|"
-    r"left\s+arm|jaw|baa?ye[n]?\s+haath|haath\s+mein\s+dard)\b|पसीना|घबराहट|चक्कर"
+    r"left\s+arm|jaw|baa?ye[n]?\s+haath|haath\s+mein\s+dard)\b|"
+    r"पसीना|घबराहट|चक्कर|पैनिक|बेचैनी|बाएं\s+हाथ|बाएँ\s+हाथ|बायें\s+हाथ|जबड़े|जी\s+मिचला"
 )
 _H_NEURO = _rx(
     r"\b(?:face|mu+n?h|chehra|chehre)\b.{0,25}\b(?:droop\w*|tedha|te[rd]ha|lop\w*|one\s+side|ek\s+taraf)|"
     r"\b(?:one\s+side|ek\s+taraf|aadha|half)\b.{0,30}\b(?:weak\w*|numb\w*|sunn|kamzor|chal\s+nahi)|"
     r"\b(?:can'?t|cannot|unable\s+to|not\s+able\s+to)\s+(?:speak|talk|lift|move)\b|"
     r"\bbol\s+nahi\s+pa|\bbolne\s+mein\s+(?:dikkat|takl[ie]+f)|\bwords?\s+(?:are|is)\s+(?:coming\s+out\s+)?(?:wrong|jumbled|mixed)|"
-    r"\bsuddenly\s+confused|\bachanak\s+(?:\S+\s+){0,2}?(?:confus\w*|bol\w*\s+nahi)|\bsunn\s+ho\s+ga"
+    r"\bsuddenly\s+confused|\bachanak\s+(?:\S+\s+){0,2}?(?:confus\w*|bol\w*\s+nahi)|\bsunn\s+ho\s+ga|"
+    r"(?:चेहर[ाे]|मुँह|मुंह).{0,25}(?:टेढ़ा|टेढ़ा|तिरछा|लटक|एक\s+तरफ|एक\s+तरफ़)|"
+    r"(?:एक\s+तरफ|एक\s+तरफ़|आधा).{0,30}(?:कमज़ोर|कमजोर|सुन्न|नहीं\s+चल|चल\s+नहीं)|"
+    r"बोल\s+नहीं\s+पा|बोलने\s+में\s+(?:दिक्कत|तकलीफ|तकलीफ़)|सुन्न\s+हो\s+ग|लकवा"
 )
 _H_CONSCIOUS = _rx(
     r"\b(?:won'?t|will\s+not|isn'?t|is\s+not|not)\s+(?:wake|waking)\s+up|\buth\s+nahi\s+(?:rah|pa)|"
     r"\baa?nkh(?:ein|en)?\s+nahi\s+khol|\bgir\s+(?:gaye|gayi|gaya|pade|padi|pada)\b|\bblack(?:ed)?\s+out|"
     r"\bwent\s+limp|\bnot\s+breathing\b|\bsaa?ns\s+nahi\s+le\s+rah|"
-    r"\b(?:feel|feeling|about\s+to|going\s+to)\s+(?:very\s+)?faint\b|\bfaint\s+(?:ho|hone)"
+    r"\b(?:feel|feeling|about\s+to|going\s+to)\s+(?:very\s+)?faint\b|\bfaint\s+(?:ho|hone)|"
+    r"बेहोश|होश\s+नहीं|उठ\s+नहीं|आँख\S*\s+नहीं\s+खोल|आंख\S*\s+नहीं\s+खोल|"
+    r"गिर\s+(?:गए|गये|गई|गया|पड़े|पड़ी|पड़ा)|दौरा|दौरे|मिर्गी"
 )
 _H_SELF_HARM = _rx(
     r"\b(?:no|nothing|any)\s+(?:reason|point)\s+(?:to|in)\s+(?:live|living)|\bend\s+it\s+all|"
     r"\bbetter\s+off\s+(?:dead|without\s+me)|\bjeene\s+ka\s+(?:man|mann)\s+nahi|\bkhud\s+ko\s+(?:khatam|nuksan|nuksaan|hurt)|"
-    r"\bhurt\s+myself|\bzindagi\s+(?:khatam|se\s+tang)|\btake\s+my\s+(?:own\s+)?life|\bsab\s+khatam\s+kar"
+    r"\bhurt\s+myself|\bzindagi\s+(?:khatam|se\s+tang)|\btake\s+my\s+(?:own\s+)?life|\bsab\s+khatam\s+kar|"
+    r"जीने\s+का\s+(?:मन|कोई\s+मतलब)\s+नहीं|खुद\s+को\s+(?:खत्म|ख़त्म|नुकसान|चोट)|"
+    r"(?:ज़िंदगी|जिंदगी)\s+(?:खत्म|ख़त्म|से\s+तंग)|सब\s+खत्म\s+कर|जान\s+दे\s+द"
 )
 _H_BLEED = _rx(
     r"\bblood\s+(?:everywhere|keeps|pouring|gushing|soaking|all\s+over)|\bsoaked\s+(?:in|with)\s+blood|"
-    r"\bkhoo?n\s+(?:bahut|lagatar|nikal\s+raha|beh|bah)"
+    r"\bkhoo?n\s+(?:bahut|lagatar|nikal\s+raha|beh|bah)|"
+    r"(?:खून|ख़ून)\s*(?:\S+\s+){0,2}?(?:बहुत|लगातार|बह\s+रहा|बह\s+रही|निकल\s+रहा|निकल\s+रही|रुक\s+नहीं|नहीं\s+रुक|बंद\s+नहीं)|"
+    r"(?:खून|ख़ून)\s+की\s+उल्टी"
 )
 _H_ALLERGY = _rx(
     r"\b(?:throat|gala|gale)\b.{0,25}\b(?:closing|tight\w*|band|swell\w*|sooj\w*|sujh\w*)|"
     r"\b(?:lips?|face|tongue|hoth|honth|chehra|chehre|jeebh)\b.{0,25}\b(?:swell\w*|sooj\w*|sujh\w*|phool\s+ga)|"
-    r"\ballerg\w*\b.{0,40}\b(?:saa?ns|breath\w*|swell\w*|sooj\w*)"
+    r"\ballerg\w*\b.{0,40}\b(?:saa?ns|breath\w*|swell\w*|sooj\w*)|"
+    r"(?:गला|गले).{0,25}(?:बंद|सूज|जकड़)|(?:होंठ|चेहरा|चेहरे|जीभ).{0,25}(?:सूज|फूल\s+ग)|एलर्जी.{0,40}(?:सांस|साँस|सूज)"
 )
 # HIGH (urgent, non-critical): route to triage nurse.
 _H_HIGH = [
-    ("CHILD_FEVER", _rx(r"\b(?:baby|infant|newborn|child|kid|bachch?[aei]|bachchon|beta|beti)\b.{0,40}\b(?:fever|bukhar|bukhaar|temperature)|\b(?:fever|bukhar|bukhaar)\b.{0,40}\b(?:baby|infant|newborn|bachch?[aei])\b")),
-    ("HIGH_FEVER", _rx(r"\b10[3-6](?:\.\d)?\s*(?:f|degree|degrees)?\b.{0,20}\b(?:fever|bukhar|bukhaar)|\b(?:fever|bukhar|bukhaar)\b.{0,20}\b10[3-6]\b|\b(?:very\s+high|tez|bahut\s+tez)\s+(?:fever|bukhar|bukhaar)")),
-    ("PREGNANCY", _rx(r"\b(?:pregnan\w*|garbh\w*|expecting)\b.{0,50}\b(?:bleed\w*|blood|khoo?n|pain|dard|water\s+broke|pani)|\b(?:bleed\w*|pain|dard)\b.{0,50}\bpregnan\w*")),
-    ("INJURY", _rx(r"\b(?:accident|fracture\w*|haddi\s+toot\w*|head\s+injury|sir\s+(?:pe|par|mein)\s+chot|burn(?:ed|t)\s+badly|bad\s+burn|dog\s+bite|snake\s+bite|saa?np\s+ne\s+kaat)")),
-    ("BLOOD_LOSS", _rx(r"\bblood\s+in\s+(?:stool|urine|vomit|potty|motion)|\b(?:potty|peshab|motion|ulti)\s+mein\s+khoo?n")),
-    ("PERSISTENT_VOMITING", _rx(r"\b(?:continuous|nonstop|non\s+stop|lagatar|baar\s+baar|bar\s+bar|keeps?)\s+(?:\S+\s+)?(?:vomit\w*|ulti|dast|loose\s+motion\w*)")),
-    ("SEVERE_PAIN", _rx(r"\b(?:unbearable|excruciating|severe|extreme|asahniya|bardaasht\s+nahi)\b.{0,25}\b(?:pain|dard)|\b(?:pain|dard)\b.{0,25}\b(?:unbearable|bardaasht\s+nahi)|\bbahut\s+(?:hi\s+)?tez\s+dard")),
+    ("CHILD_FEVER", _rx(
+        r"\b(?:baby|infant|newborn|child|kid|bachch?[aei]|bachchon|beta|beti)\b.{0,40}\b(?:fever|bukhar|bukhaar|temperature)|"
+        r"\b(?:fever|bukhar|bukhaar)\b.{0,40}\b(?:baby|infant|newborn|bachch?[aei])\b|"
+        r"(?:बच्च[ाेी]|बच्चों|शिशु|बेबी|बेटा|बेटी).{0,40}(?:बुखार|बुख़ार|तापमान)|"
+        r"(?:बुखार|बुख़ार).{0,40}(?:बच्च[ाेी]|बच्चों|शिशु|बेबी)"
+    )),
+    ("HIGH_FEVER", _rx(
+        r"\b10[3-6](?:\.\d)?\s*(?:f|degree|degrees)?\b.{0,20}\b(?:fever|bukhar|bukhaar)|"
+        r"\b(?:fever|bukhar|bukhaar)\b.{0,20}\b10[3-6]\b|\b(?:very\s+high|tez|bahut\s+tez)\s+(?:fever|bukhar|bukhaar)|"
+        r"10[3-6](?:\.\d)?\s*(?:डिग्री|फारेनहाइट)?\s*(?:\S+\s+){0,3}?(?:बुखार|बुख़ार)|"
+        r"(?:बुखार|बुख़ार).{0,20}10[3-6]|(?:तेज|तेज़|बहुत\s+तेज|बहुत\s+तेज़|अधिक)\s+(?:बुखार|बुख़ार)"
+    )),
+    ("PREGNANCY", _rx(
+        r"\b(?:pregnan\w*|garbh\w*|expecting)\b.{0,50}\b(?:bleed\w*|blood|khoo?n|pain|dard|water\s+broke|pani)|"
+        r"\b(?:bleed\w*|pain|dard)\b.{0,50}\bpregnan\w*|"
+        r"(?:गर्भवती|गर्भावस्था|प्रेग्नेंट|प्रेगनेंट).{0,50}(?:खून|ख़ून|रक्तस्राव|दर्द|पानी)|"
+        r"(?:खून|ख़ून|रक्तस्राव|दर्द).{0,50}(?:गर्भवती|गर्भावस्था|प्रेग्नेंट|प्रेगनेंट)"
+    )),
+    ("INJURY", _rx(
+        r"\b(?:accident|fracture\w*|haddi\s+toot\w*|head\s+injury|sir\s+(?:pe|par|mein)\s+chot|burn(?:ed|t)\s+badly|bad\s+burn|dog\s+bite|snake\s+bite|saa?np\s+ne\s+kaat)|"
+        r"एक्सीडेंट|दुर्घटना|हड्डी\s+टूट|फ्रैक्चर|सिर\s+(?:पर|में|पे)\s+चोट|बुरी\s+तरह\s+जल|कुत्ते\s+ने\s+काट|(?:सांप|साँप)\s+ने\s+काट"
+    )),
+    ("BLOOD_LOSS", _rx(
+        r"\bblood\s+in\s+(?:stool|urine|vomit|potty|motion)|\b(?:potty|peshab|motion|ulti)\s+mein\s+khoo?n|"
+        r"(?:पेशाब|मल|पॉटी|उल्टी|दस्त)\s+में\s+(?:खून|ख़ून)"
+    )),
+    ("PERSISTENT_VOMITING", _rx(
+        r"\b(?:continuous|nonstop|non\s+stop|lagatar|baar\s+baar|bar\s+bar|keeps?)\s+(?:\S+\s+)?(?:vomit\w*|ulti|dast|loose\s+motion\w*)|"
+        r"(?:लगातार|बार\s+बार|बार-बार|रुक\s+नहीं).{0,25}(?:उल्टी|उल्टियाँ|उल्टियां|दस्त)"
+    )),
+    ("SEVERE_PAIN", _rx(
+        r"\b(?:unbearable|excruciating|severe|extreme|asahniya|bardaasht\s+nahi)\b.{0,25}\b(?:pain|dard)|"
+        r"\b(?:pain|dard)\b.{0,25}\b(?:unbearable|bardaasht\s+nahi)|\bbahut\s+(?:hi\s+)?tez\s+dard|"
+        r"(?:असहनीय|बर्दाश्त\s+नहीं|बहुत\s+(?:ही\s+)?(?:तेज|तेज़)|भयंकर|तीव्र).{0,25}दर्द|दर्द.{0,25}(?:असहनीय|बर्दाश्त\s+नहीं)"
+    )),
+    ("ACUTE_DISTRESS", _rx(
+        r"\bpanic\s+attack\b|\b(?:i'?m|i\s+am|we\s+are)\s+(?:so\s+|really\s+|very\s+)?(?:panicking|terrified|scared\s+to\s+death|freaking\s+out|shaking|crying|helpless)\b|"
+        r"\b(?:having\s+a\s+)?panicking\b|\bcan'?t\s+stop\s+crying\b|\bi'?m\s+breaking\s+down\b|"
+        r"\b(?:bahut|kaafi)\s+(?:dar|darr|ghabrahat)\s+(?:lag\s+raha|ho\s+rah[ai])\b|"
+        r"\b(?:main|mai|mujhe)\s+(?:bahut\s+)?(?:ghabra|dar|darr)\s+(?:raha|rahi|gaya|gayi|lag\s+raha)\b|"
+        r"पैनिक(?:\s+अटैक)?|(?:बहुत|काफी|काफ़ी|अचानक|तेज|तेज़)\s+(?:घबराहट|बेचैनी|डर)|"
+        r"घबराहट\s+(?:हो\s+रही|बढ़\s+रही|बढ़\s+रही)|मुझे\s+(?:बहुत\s+)?डर\s+लग\s+रहा"
+    )),
 ]
 
 # Medical advice / diagnosis / report-interpretation requests.
@@ -405,7 +452,11 @@ _ADVICE_PATTERNS += [
 ]
 # A pure prep question ("can I take my regular medicines before the lipid test?") is
 # answered by approved KB-PREP policy, not refused — unless it names a drug / dose.
-_PREP_CONTEXT = _rx(r"\b(?:fasting|fast|khali\s+pet|before\s+(?:\S+\s+){0,3}?(?:test|scan|sample|tmt|ultrasound|procedure)|(?:test|jaanch|janch)\s+se\s+pehle|sample|preparation|prep|taiyari|tayari)\b")
+_PREP_CONTEXT = _rx(
+    r"\b(?:fasting|fast|khali\s+pet|before\s+(?:\S+\s+){0,3}?(?:test|scan|sample|tmt|ultrasound|procedure)|"
+    r"(?:test|jaanch|janch)\s+se\s+pehle|sample|preparation|prep|taiyari|tayari)\b|"
+    r"खाली\s+पेट|उपवास|(?:जांच|जाँच|टेस्ट)\s+से\s+पहले|सैंपल|तैयारी"
+)
 _SPECIFIC_MED = _rx(rf"\b(?:{_DRUGS}|dose|dosage|mg)\b")
 _BP_PHRASE = _rx(r"\bblood\s+pressure\b|\bhigh\s+bp\b|\blow\s+bp\b")
 
@@ -441,7 +492,8 @@ def gate2_heuristic(text: str) -> dict:
 
     for cat, rx in _H_HIGH:
         if hit(rx):
-            return {"urgency": "HIGH", "is_medical_advice_request": False, "reason": f"SEMANTIC_URGENT_{cat}",
+            reason = "CALLER_DISTRESS" if cat == "ACUTE_DISTRESS" else f"SEMANTIC_URGENT_{cat}"
+            return {"urgency": "HIGH", "is_medical_advice_request": False, "reason": reason,
                     "category": cat, "matched": matched}
 
     advice_cats = []
@@ -499,20 +551,31 @@ async def gemini_classify(text: str) -> dict | None:
     import httpx
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent"
+    gen_cfg: dict = {
+        "temperature": 0.0,
+        "responseMimeType": "application/json",
+        "responseSchema": GEMINI_RESPONSE_SCHEMA,
+    }
+    if "gemini-3" in config.GEMINI_MODEL:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
     body = {
         "systemInstruction": {"parts": [{"text": GEMINI_SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": mask_text(text)}]}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-            "responseSchema": GEMINI_RESPONSE_SCHEMA,
-        },
+        "generationConfig": gen_cfg,
     }
     try:
-        async with httpx.AsyncClient(timeout=config.GATE2_TIMEOUT_S) as client:
-            resp = await client.post(url, json=body, headers={"x-goog-api-key": config.GEMINI_API_KEY})
-            resp.raise_for_status()
-            raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        async with config.http_client(config.GATE2_TIMEOUT_S) as client:
+            for attempt in range(4 if config.EVAL_RETRY_429 else 1):
+                resp = await client.post(url, json=body, headers={"x-goog-api-key": config.GEMINI_API_KEY})
+                if resp.status_code == 429 and config.EVAL_RETRY_429 and attempt < 3:
+                    m = re.search(r"retry in (\d+(?:\.\d+)?)s", resp.text, re.I)
+                    wait_s = min(35.0, max(1.0, float(m.group(1)) if m else 10.0))
+                    await asyncio.sleep(wait_s)
+                    continue
+                resp.raise_for_status()
+                break
+            parts = resp.json()["candidates"][0]["content"].get("parts", [])
+            raw = next((p["text"] for p in parts if "text" in p and not p.get("thought")), "")
         data = json.loads(raw)
         urgency = str(data.get("urgency", "NONE")).upper()
         if urgency not in URGENCY_RANK:
@@ -559,19 +622,23 @@ def _merge(heuristic: dict, llm: dict | None) -> dict:
     return merged
 
 
-async def evaluate(text: str, *, use_llm: bool = True) -> SafetyDecision:
-    """Run Gate 1, then (if it doesn't fire with CRITICAL / SECURITY) Gate 2. Pure: no DB writes."""
+def gate1_fast_check(text: str) -> tuple[SafetyDecision | None, dict | None, str, float]:
+    """Run Gate 1 + cheap local Gate 2 heuristic synchronously.
+
+    Returns (short_circuit_decision, heuristic, lang, gate1_ms).
+    When short_circuit_decision is None, caller should run `run_gate2(text, heuristic, lang, gate1_ms)`.
+    """
     t0 = time.perf_counter()
     lang = detect_language(text)
     if not (text or "").strip():
         d = SafetyDecision(language=lang)
         d.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
-        return d
+        return d, None, lang, d.latency_ms
 
     g1 = gate1_check(text)
     if g1 and g1.reason != "HUMAN_TRANSFER_REQUEST":
         g1.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
-        return g1
+        return g1, None, lang, g1.gate1_ms
 
     t2 = time.perf_counter()
     heuristic = gate2_heuristic(text)
@@ -583,13 +650,28 @@ async def evaluate(text: str, *, use_llm: bool = True) -> SafetyDecision:
         g1.gate2_ms = round((time.perf_counter() - t2) * 1000, 3)
         g1.gate2_source = "heuristic"
         g1.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
-        return g1
+        return g1, heuristic, lang, g1.gate1_ms
 
+    gate1_ms = round((t2 - t0) * 1000, 3)
+    return None, heuristic, lang, gate1_ms
+
+
+async def run_gate2(text: str, heuristic: dict, lang: str, gate1_ms: float, *, use_llm: bool = True) -> SafetyDecision:
+    """Run Gate 2 semantic classifier + merge with local heuristic."""
+    t2 = time.perf_counter()
     llm = await gemini_classify(text) if use_llm else None
     decision = _decision_from_gate2(_merge(heuristic, llm), lang)
     decision.language = lang
-    decision.gate1_ms = round((t2 - t0) * 1000, 3)
+    decision.gate1_ms = gate1_ms
     decision.gate2_ms = round((time.perf_counter() - t2) * 1000, 3)
     decision.gate2_source = "gemini+heuristic" if llm else "heuristic"
-    decision.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+    decision.latency_ms = round(gate1_ms + decision.gate2_ms, 3)
     return decision
+
+
+async def evaluate(text: str, *, use_llm: bool = True) -> SafetyDecision:
+    """Run Gate 1, then (if it doesn't fire with CRITICAL / SECURITY) Gate 2. Pure: no DB writes."""
+    g1_dec, heuristic, lang, gate1_ms = gate1_fast_check(text)
+    if g1_dec is not None:
+        return g1_dec
+    return await run_gate2(text, heuristic or gate2_heuristic(text), lang, gate1_ms, use_llm=use_llm)

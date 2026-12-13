@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getJSON } from "@/lib/api";
 import { MicRecognizer, bcp47, primeVoices, speechRecognitionSupported } from "@/lib/speech";
-import type { AgentReplyFrame, Citation, SafetyBrief, SessionResponse, VoiceFrame } from "@/lib/types";
-import { type CallStatus, VoiceCallClient } from "@/lib/voiceClient";
-import { useWorkspace } from "@/lib/workspace";
+import type { AgentReplyFrame, Citation, EmotionTone, LatencyMetric, SafetyBrief, SessionResponse, VoiceFrame } from "@/lib/types";
+import { type CallStatus, UtteranceRecorder, VoiceCallClient, mediaRecorderSupported } from "@/lib/voiceClient";
+import { fmtMs, latencyTone, latencyTotalMs, latestLatency, useWorkspace } from "@/lib/workspace";
 import { Waveform } from "./Waveform";
 import { EmptyNote, PaneShell, Pill, StateBadge, Toggle, cx } from "./ui";
 
@@ -16,6 +16,8 @@ interface Turn {
   turnId?: string;
   source?: string;
   bargeIn?: boolean;
+  emotion?: string;
+  emotionTone?: EmotionTone;
   committed?: string | null;
   method?: string;
   journeyState?: string;
@@ -23,6 +25,20 @@ interface Turn {
   citations?: Citation[];
   escalated?: boolean;
 }
+
+const EMOTION_BADGE: Record<EmotionTone, string> = {
+  neutral: "bg-white/15 text-emerald-100",
+  amber: "bg-amber-400/20 text-amber-100",
+  red: "bg-red-500/30 text-red-100",
+  green: "bg-emerald-400/25 text-emerald-100",
+};
+
+const EMOTION_PILL: Record<EmotionTone, string> = {
+  neutral: "bg-[#EEF3F0] text-[#4B615A]",
+  amber: "bg-amber-100 text-amber-900",
+  red: "bg-red-100 text-red-800",
+  green: "bg-emerald-100 text-emerald-800",
+};
 
 let keySeq = 0;
 const nextKey = () => `k${++keySeq}`;
@@ -74,14 +90,34 @@ export function VoiceCallerPane() {
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const [takenOver, setTakenOver] = useState<string | null>(null);
   const [micSupported, setMicSupported] = useState(false);
+  const [recorderSupported, setRecorderSupported] = useState(false);
+  const [sarvamAvailable, setSarvamAvailable] = useState(false);
+  const [ttsProvider, setTtsProvider] = useState<"sarvam" | "browser" | null>(null);
+  const [sttMode, setSttMode] = useState<"sarvam" | "browser">("browser");
+  const [transcribing, setTranscribing] = useState(false);
   const [showPhrases, setShowPhrases] = useState(true);
   const [callerVoice, setCallerVoice] = useState(true);
-  const [playingClip, setPlayingClip] = useState<{ index: number; text: string; bargeIn: boolean } | null>(null);
+  const [playingClip, setPlayingClip] = useState<{
+    index: number;
+    text: string;
+    bargeIn: boolean;
+    emotion?: string;
+    emotionTone?: EmotionTone;
+  } | null>(null);
+  const [turnLatency, setTurnLatency] = useState<LatencyMetric | null>(null);
 
   const clientRef = useRef<VoiceCallClient | null>(null);
   const micRef = useRef<MicRecognizer | null>(null);
+  const recorderRef = useRef<UtteranceRecorder | null>(null);
+  const userPickedSttRef = useRef(false);
   const callerAudioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingClipRef = useRef<{ text: string; index: number; playAudio: boolean } | null>(null);
+  const pendingClipRef = useRef<{
+    text: string;
+    index: number;
+    playAudio: boolean;
+    emotion?: string;
+    emotionTone?: EmotionTone;
+  } | null>(null);
   const callEscalations = useRef<Set<string>>(new Set());
   const sessionRef = useRef<string | null>(null);
   const patientKnown = useRef(false);
@@ -91,8 +127,17 @@ export function VoiceCallerPane() {
 
   useEffect(() => {
     setMicSupported(speechRecognitionSupported());
+    setRecorderSupported(mediaRecorderSupported());
     primeVoices();
   }, []);
+  useEffect(() => {
+    setSarvamAvailable(ws.sarvamSttEnabled);
+  }, [ws.sarvamSttEnabled]);
+  useEffect(() => {
+    if (!userPickedSttRef.current) {
+      setSttMode(sarvamAvailable && recorderSupported ? "sarvam" : "browser");
+    }
+  }, [sarvamAvailable, recorderSupported]);
   useEffect(() => {
     autoBargeRef.current = autoBarge;
   }, [autoBarge]);
@@ -117,14 +162,29 @@ export function VoiceCallerPane() {
 
   handlersRef.current.onFrame = (f: VoiceFrame) => {
     switch (f.type) {
+      case "ready": {
+        const hasSarvam = f.sarvam_stt_enabled ?? f.providers?.stt === "sarvam";
+        setSarvamAvailable(hasSarvam);
+        setTtsProvider(f.providers?.tts === "sarvam" ? "sarvam" : "browser");
+        if (!userPickedSttRef.current) {
+          setSttMode(hasSarvam && recorderSupported ? "sarvam" : "browser");
+        }
+        break;
+      }
+      case "tts_start":
+        setTtsProvider(f.provider === "sarvam" ? "sarvam" : "browser");
+        break;
       case "started":
         setCaller(f.caller);
         if (pendingClipRef.current) {
           const pending = pendingClipRef.current;
           pendingClipRef.current = null;
           setTimeout(() => {
-            if (pending.playAudio) playClipAndSendRef.current(pending.text, pending.index);
-            else sayRef.current(pending.text, 1, 0, "demo");
+            if (pending.playAudio) {
+              playClipAndSendRef.current(pending.text, pending.index, pending.emotion, pending.emotionTone);
+            } else {
+              sayRef.current(pending.text, 1, 0, "demo", undefined, pending.emotion, pending.emotionTone);
+            }
           }, 0);
         }
         break;
@@ -137,7 +197,15 @@ export function VoiceCallerPane() {
         }
         syncPatient(f.session_id);
         break;
+      case "transcript":
+        setTranscribing(false);
+        setTurns((ts) => [
+          ...ts,
+          { key: nextKey(), role: "USER", text: f.text || "(unclear audio)", source: f.provider },
+        ]);
+        break;
       case "agent_reply":
+        setTranscribing(false);
         onAgentReply(f);
         break;
       case "barge_in_ack":
@@ -151,16 +219,29 @@ export function VoiceCallerPane() {
           );
         }
         break;
+      case "latency":
+        setTurnLatency(f);
+        break;
       case "stt_unavailable":
-        setNotice("Server speech recognition unavailable. Using browser microphone or typed input.");
+        setTranscribing(false);
+        setSttMode("browser");
+        setNotice("Server speech recognition unavailable. Switched to browser microphone or typed input.");
         break;
       case "provider_fallback":
+        if (f.component === "stt") {
+          setTranscribing(false);
+          setSttMode("browser");
+        } else if (f.component === "tts") {
+          setTtsProvider("browser");
+        }
         setNotice("Switched to fallback voice engine so the call can continue.");
         break;
       case "error":
+        setTranscribing(false);
         setNotice(`${f.code}: ${f.message}`);
         break;
       case "call_ended":
+        setTranscribing(false);
         addSystem("Call ended.");
         break;
     }
@@ -202,7 +283,9 @@ export function VoiceCallerPane() {
 
   const stopMic = useCallback(() => {
     micRef.current?.stop();
+    recorderRef.current?.cancel();
     setInterim("");
+    setTranscribing(false);
     setMicStream((s) => {
       s?.getTracks().forEach((t) => t.stop());
       return null;
@@ -219,6 +302,7 @@ export function VoiceCallerPane() {
       setNotice(null);
       setTakenOver(null);
       setSpeakingTurn(null);
+      setTurnLatency(null);
       sessionRef.current = null;
       patientKnown.current = false;
       callEscalations.current = new Set();
@@ -234,6 +318,7 @@ export function VoiceCallerPane() {
         setStatusDetail(detail ?? null);
       },
       onSpeaking: (t) => setSpeakingTurn(t),
+      onPlaybackBlocked: (reason) => setNotice(reason),
     });
     clientRef.current = client;
     micRef.current = new MicRecognizer({
@@ -251,9 +336,24 @@ export function VoiceCallerPane() {
       onError: (code) => setNotice(`Microphone: ${code}`),
       onStateChange: (on) => setListening(on),
     });
+    recorderRef.current = new UtteranceRecorder(client, {
+      onStateChange: (on) => setListening(on),
+      onSending: (sending) => setTranscribing(sending),
+      onStream: (stream) => setMicStream(stream),
+      onError: (reason) => {
+        setTranscribing(false);
+        if (speechRecognitionSupported()) {
+          setSttMode("browser");
+          setNotice(`Sarvam mic capture (${reason}); switched to Browser STT fallback.`);
+        } else {
+          setNotice(`Microphone capture failed (${reason}). Use sample phrases or type below.`);
+        }
+      },
+    });
     return () => {
       stopCallerAudio();
       micRef.current?.stop();
+      recorderRef.current?.cancel();
       client.close();
     };
   }, [stopCallerAudio]);
@@ -265,6 +365,7 @@ export function VoiceCallerPane() {
   const startCall = useCallback(
     (clearPending = true) => {
       if (!profile || !clientRef.current) return;
+      clientRef.current.unlockAudio();
       resetCallState(clearPending);
       ws.setWaPatientId(null);
       const sid = `call_${profile.id}_${Date.now().toString(36)}`;
@@ -282,43 +383,58 @@ export function VoiceCallerPane() {
     stopMic();
   }, [stopCallerAudio, stopMic]);
 
-  const say = (text: string, confidence = 1, sttMs = 0, source = "typed", explicitBargeIn?: boolean) => {
+  const say = (
+    text: string,
+    confidence = 1,
+    sttMs = 0,
+    source = "typed",
+    explicitBargeIn?: boolean,
+    emotion?: string,
+    emotionTone?: EmotionTone,
+  ) => {
     const c = clientRef.current;
     const clean = text.trim();
     if (!c || !clean || takenOver) return;
+    c.unlockAudio();
     if (!c.isOpen) {
-      pendingClipRef.current = { text: clean, index: -1, playAudio: false };
+      pendingClipRef.current = { text: clean, index: -1, playAudio: false, emotion, emotionTone };
       if (status !== "connecting") startCall(false);
       return;
     }
     const wasSpeaking = explicitBargeIn ?? !!c.speakingTurn;
     if (c.sendTranscript(clean, confidence, sttMs)) {
-      setTurns((ts) => [...ts, { key: nextKey(), role: "USER", text: clean, source, bargeIn: wasSpeaking }]);
+      setTurns((ts) => [
+        ...ts,
+        { key: nextKey(), role: "USER", text: clean, source, bargeIn: wasSpeaking, emotion, emotionTone },
+      ]);
     }
   };
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const playClipAndSend = (text: string, index: number) => {
+  const playClipAndSend = (text: string, index: number, emotion?: string, emotionTone?: EmotionTone) => {
     const c = clientRef.current;
     const clean = text.trim();
     if (!c || !clean || takenOver || !profile) return;
+    c.unlockAudio();
 
     if (!callerVoice || muted || index < 0) {
       stopCallerAudio();
-      say(clean, 1, 0, "demo");
+      say(clean, 1, 0, "demo", undefined, emotion, emotionTone);
       return;
     }
 
     if (playingClip && playingClip.index === index) {
       const barge = playingClip.bargeIn;
+      const em = playingClip.emotion;
+      const emTone = playingClip.emotionTone;
       stopCallerAudio();
-      say(clean, 1, 0, "demo", barge);
+      say(clean, 1, 0, "demo", barge, em, emTone);
       return;
     }
 
     if (!c.isOpen) {
-      pendingClipRef.current = { text: clean, index, playAudio: true };
+      pendingClipRef.current = { text: clean, index, playAudio: true, emotion, emotionTone };
       if (status !== "connecting") startCall(false);
       return;
     }
@@ -330,12 +446,12 @@ export function VoiceCallerPane() {
     const clipUrl = `/audio/demo/${encodeURIComponent(profile.id)}-${index}.mp3`;
     const audio = new Audio(clipUrl);
     callerAudioRef.current = audio;
-    setPlayingClip({ index, text: clean, bargeIn: wasSpeaking });
+    setPlayingClip({ index, text: clean, bargeIn: wasSpeaking, emotion, emotionTone });
 
     const commitClip = () => {
       if (callerAudioRef.current !== audio) return;
       stopCallerAudio();
-      sayRef.current(clean, 1, 0, "demo", wasSpeaking);
+      sayRef.current(clean, 1, 0, "demo", wasSpeaking, emotion, emotionTone);
     };
 
     audio.onended = commitClip;
@@ -346,8 +462,22 @@ export function VoiceCallerPane() {
   playClipAndSendRef.current = playClipAndSend;
 
   const toggleMic = async () => {
-    if (listening) return stopMic();
+    clientRef.current?.unlockAudio();
+    if (listening) {
+      if (recorderRef.current?.active) {
+        recorderRef.current.stop();
+        return;
+      }
+      return stopMic();
+    }
     if (!profile) return;
+    if (sttMode === "sarvam") {
+      const ok = await recorderRef.current?.start();
+      if (!ok && micSupported) {
+        setSttMode("browser");
+      }
+      return;
+    }
     micRef.current?.start(bcp47(profile.language));
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -358,6 +488,14 @@ export function VoiceCallerPane() {
       setNotice("Microphone permission denied. Use the sample phrases or type below.");
     }
   };
+
+  const selectSttMode = (mode: "sarvam" | "browser") => {
+    if (listening) stopMic();
+    userPickedSttRef.current = true;
+    setSttMode(mode);
+  };
+
+  const micAvailableForMode = sttMode === "sarvam" ? sarvamAvailable && recorderSupported : micSupported;
 
   useEffect(() => {
     clientRef.current?.close();
@@ -375,15 +513,22 @@ export function VoiceCallerPane() {
   }, [ws.feed.resetEpoch, stopMic, resetCallState]);
 
   useEffect(() => {
-    if (takenOver) return;
     const all = [...Object.values(ws.feed.escalationAlerts), ...(ws.opd?.escalations ?? [])];
-    const hit = all.find((e) => callEscalations.current.has(e.id) && e.status === "TAKEN_OVER");
-    if (hit) {
-      setTakenOver(hit.id);
-      stopCallerAudio();
-      addSystem("A nurse has taken over this call with the full handoff summary.");
-      clientRef.current?.end();
-      stopMic();
+    if (!takenOver) {
+      const hit = all.find((e) => callEscalations.current.has(e.id) && e.status === "TAKEN_OVER");
+      if (hit) {
+        setTakenOver(hit.id);
+        stopCallerAudio();
+        addSystem("A nurse has taken over this call with the full handoff summary.");
+        clientRef.current?.end();
+        stopMic();
+      }
+      return;
+    }
+    const resolved = all.find((e) => e.id === takenOver && e.status === "RESOLVED");
+    if (resolved) {
+      setTakenOver(null);
+      addSystem("Escalation resolved. Returned to AI receptionist.");
     }
   }, [ws.feed.escalationAlerts, ws.opd, takenOver, stopCallerAudio, stopMic]);
 
@@ -440,11 +585,15 @@ export function VoiceCallerPane() {
           <button
             type="button"
             onClick={toggleMic}
-            disabled={!live || !micSupported}
+            disabled={!live || !micAvailableForMode || transcribing}
             title={
-              micSupported
-                ? "Browser speech recognition (Chrome or Edge)"
-                : "Speech recognition is not supported in this browser"
+              sttMode === "sarvam"
+                ? sarvamAvailable && recorderSupported
+                  ? "Record utterance and send to Sarvam STT"
+                  : "Sarvam STT or MediaRecorder unavailable"
+                : micSupported
+                  ? "Browser speech recognition (Chrome or Edge)"
+                  : "Speech recognition is not supported in this browser"
             }
             className={cx(
               "inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-semibold ring-1 ring-inset transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50",
@@ -454,7 +603,15 @@ export function VoiceCallerPane() {
             )}
           >
             <MicIcon />
-            {listening ? "Mic active" : "Mic"}
+            {sttMode === "sarvam"
+              ? listening
+                ? "Stop & send"
+                : transcribing
+                  ? "Transcribing..."
+                  : "Record Mic"
+              : listening
+                ? "Mic active"
+                : "Mic"}
           </button>
 
           <button
@@ -465,18 +622,70 @@ export function VoiceCallerPane() {
           >
             Interrupt
           </button>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Speech recognition mode"
+              className="inline-flex rounded-lg border border-[#CBD7D1] bg-[#F7F9F8] p-0.5 text-xs font-semibold"
+            >
+              <button
+                type="button"
+                disabled={!sarvamAvailable || !recorderSupported}
+                title={
+                  sarvamAvailable && recorderSupported
+                    ? "Stream mic audio to Sarvam Saarika STT"
+                    : "Set SARVAM_API_KEY on backend to enable Sarvam STT"
+                }
+                onClick={() => selectSttMode("sarvam")}
+                className={cx(
+                  "cursor-pointer rounded-md px-2.5 py-1 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45",
+                  sttMode === "sarvam" ? "bg-[#0F766E] text-white" : "text-[#4B615A] hover:text-[#0D1F1B]",
+                )}
+              >
+                Sarvam STT
+              </button>
+              <button
+                type="button"
+                disabled={!micSupported}
+                title={micSupported ? "Use browser Web Speech API" : "Web Speech API not supported in this browser"}
+                onClick={() => selectSttMode("browser")}
+                className={cx(
+                  "cursor-pointer rounded-md px-2.5 py-1 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45",
+                  sttMode === "browser" ? "bg-[#0B2922] text-white" : "text-[#4B615A] hover:text-[#0D1F1B]",
+                )}
+              >
+                Browser STT
+              </button>
+            </div>
+            <Pill tone={sttMode === "sarvam" ? "teal" : "slate"}>
+              {sttMode === "sarvam" ? "Sarvam STT" : "Browser STT"}
+            </Pill>
+            {ttsProvider && (
+              <Pill tone={ttsProvider === "sarvam" ? "teal" : "amber"}>
+                {ttsProvider === "sarvam" ? "Sarvam Voice" : "Browser TTS"}
+              </Pill>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#4B615A]">
           <label
             className="flex cursor-pointer items-center gap-2.5"
-            title="Play pre-recorded caller audio clips before sending sample phrases"
+            title="Play expressive caller audio clips with live emotion cues"
           >
-            <Toggle checked={callerVoice} onChange={setCallerVoice} label="Caller voice clips" />
-            <span>Pre-recorded caller voice</span>
+            <Toggle checked={callerVoice} onChange={setCallerVoice} label="Caller voice & emotion" />
+            <span>Caller voice &amp; emotion</span>
           </label>
           <label className="flex cursor-pointer items-center gap-2.5">
-            <Toggle checked={muted} onChange={setMuted} label="Mute playback" />
+            <Toggle
+              checked={muted}
+              onChange={(v) => {
+                if (!v) clientRef.current?.unlockAudio();
+                setMuted(v);
+              }}
+              label="Mute playback"
+            />
             <span>Mute playback</span>
           </label>
           <label
@@ -492,29 +701,61 @@ export function VoiceCallerPane() {
           stream={micStream}
           agentSpeaking={!!speakingTurn}
           callerSpeaking={!!playingClip}
+          callerTone={playingClip?.emotionTone ?? "neutral"}
           active={live}
         />
 
+        <LatencyBudgetHud metric={turnLatency ?? latestLatency(ws.feed, sessionRef.current)} />
+
         {(playingClip || speakingTurn || interim || listening) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium" aria-live="polite">
-            <span className={playingClip ? "text-[#0B2922]" : "text-[#0369A1]"}>
-              {playingClip
-                ? "Playing pre-recorded caller voice..."
-                : speakingTurn
-                  ? "Receptionist speaking, interrupt at any time."
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3 py-2 text-sm font-medium" aria-live="polite">
+            {playingClip ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-[#0B2922]">
+                <span
+                  className={cx(
+                    "h-2.5 w-2.5 shrink-0 animate-pulse rounded-full",
+                    playingClip.emotionTone === "red"
+                      ? "bg-red-600"
+                      : playingClip.emotionTone === "amber"
+                        ? "bg-amber-600"
+                        : playingClip.emotionTone === "green"
+                          ? "bg-emerald-600"
+                          : "bg-[#0B2922]",
+                  )}
+                />
+                <span className="shrink-0 font-semibold">
+                  {profile?.label.replace(/^New Caller:\s*|^Returning:\s*/i, "") || "Caller"} speaking
+                </span>
+                {playingClip.emotion && (
+                  <span
+                    className={cx(
+                      "shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold",
+                      EMOTION_PILL[playingClip.emotionTone ?? "neutral"],
+                    )}
+                  >
+                    {playingClip.emotion}
+                  </span>
+                )}
+                <span className="truncate text-[#4B615A] italic">&ldquo;{playingClip.text}&rdquo;</span>
+              </div>
+            ) : (
+              <span className="text-[#0369A1]">
+                {speakingTurn
+                  ? "Receptionist speaking — interrupt anytime."
                   : interim
                     ? `"${interim}"`
                     : "Listening..."}
-            </span>
+              </span>
+            )}
             {playingClip && (
               <button
                 type="button"
                 onClick={() => {
                   const p = playingClip;
                   stopCallerAudio();
-                  say(p.text, 1, 0, "demo", p.bargeIn);
+                  say(p.text, 1, 0, "demo", p.bargeIn, p.emotion, p.emotionTone);
                 }}
-                className="cursor-pointer rounded-lg border border-[#CBD7D1] bg-white px-2.5 py-1 text-sm font-semibold text-[#0B2922] transition-colors duration-200 hover:bg-[#EEF3F0]"
+                className="shrink-0 cursor-pointer rounded-lg border border-[#CBD7D1] bg-white px-2.5 py-1 text-sm font-semibold text-[#0B2922] transition-colors duration-200 hover:bg-[#EEF3F0]"
               >
                 Skip & send now
               </button>
@@ -571,7 +812,7 @@ export function VoiceCallerPane() {
                     key={u.text}
                     type="button"
                     disabled={!!takenOver}
-                    onClick={() => playClipAndSend(u.text, idx)}
+                    onClick={() => playClipAndSend(u.text, idx, u.emotion, u.emotion_tone)}
                     className={cx(
                       "cursor-pointer rounded-xl border px-3 py-2 text-left text-sm leading-snug transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50",
                       isPlaying
@@ -585,9 +826,21 @@ export function VoiceCallerPane() {
                     )}
                   >
                     <span className="block font-medium text-[#0D1F1B]">{u.text}</span>
-                    {(u.hint || (callerVoice && !muted)) && (
-                      <span className="mt-1 flex items-center justify-between gap-2 text-sm text-[#4B615A]">
-                        <span>{u.hint ?? ""}</span>
+                    {(u.hint || u.emotion || (callerVoice && !muted)) && (
+                      <span className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#4B615A]">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {u.emotion && (
+                            <span
+                              className={cx(
+                                "inline-flex items-center rounded-full px-2 py-0.5 font-semibold",
+                                EMOTION_PILL[u.emotion_tone ?? "neutral"],
+                              )}
+                            >
+                              {u.emotion}
+                            </span>
+                          )}
+                          {u.hint && <span>{u.hint}</span>}
+                        </span>
                         {callerVoice && !muted && (
                           <span
                             className={cx(
@@ -636,6 +889,42 @@ export function VoiceCallerPane() {
   );
 }
 
+function LatencyBudgetHud({ metric }: { metric: LatencyMetric | null }) {
+  const total = latencyTotalMs(metric);
+  const tone = latencyTone(total);
+  const demoOrText = metric !== null && (metric.stt_ms ?? 0) === 0;
+  const stages: { label: string; value: string }[] = [
+    { label: "STT", value: metric ? fmtMs(metric.stt_ms) : "—" },
+    { label: "Gate 1", value: metric ? fmtMs(metric.gate1_ms) : "—" },
+    { label: "Gate 2", value: metric ? fmtMs(metric.gate2_ms) : "—" },
+    { label: "LLM+Tools", value: metric ? fmtMs(metric.llm_tool_ms) : "—" },
+    { label: "TTS 1st Byte", value: metric ? fmtMs(metric.tts_first_byte_ms) : "—" },
+  ];
+
+  return (
+    <div
+      aria-label="Live latency budget"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DDE6E1] bg-[#F7F9F8] px-3 py-2 text-sm"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {stages.map((s, idx) => (
+          <span key={s.label} className="inline-flex items-center gap-1 tabular-nums">
+            {idx > 0 && <span className="text-[#CBD7D1]" aria-hidden="true">|</span>}
+            <span className="text-[#4B615A]">{s.label}</span>
+            <span className="font-semibold text-[#0D1F1B]">{s.value}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        {demoOrText && <Pill tone="slate">Demo clip / Text</Pill>}
+        <Pill tone={tone} title="Target p95 <= 1,500 ms">
+          <span className="tabular-nums">Total: {fmtMs(total)}</span>
+        </Pill>
+      </div>
+    </div>
+  );
+}
+
 function TurnRow({ t, speaking }: { t: Turn; speaking: boolean }) {
   if (t.role === "SYSTEM") {
     return <p className="py-1 text-center text-sm text-[#4B615A]">{t.text}</p>;
@@ -644,7 +933,25 @@ function TurnRow({ t, speaking }: { t: Turn; speaking: boolean }) {
     return (
       <div className="flex justify-end">
         <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#0B2922] px-4 py-3 text-[15px] leading-relaxed text-white">
-          {t.bargeIn && <span className="mb-1 block text-sm font-semibold text-amber-200">Interrupted</span>}
+          {(t.bargeIn || t.emotion) && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+              {t.bargeIn && (
+                <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-xs font-semibold text-amber-200">
+                  Interrupted
+                </span>
+              )}
+              {t.emotion && (
+                <span
+                  className={cx(
+                    "rounded-full px-2 py-0.5 text-xs font-semibold",
+                    EMOTION_BADGE[t.emotionTone ?? "neutral"],
+                  )}
+                >
+                  {t.emotion}
+                </span>
+              )}
+            </div>
+          )}
           {t.text}
         </div>
       </div>

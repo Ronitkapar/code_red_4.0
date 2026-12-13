@@ -53,6 +53,12 @@ export function OpdCommandTab() {
       await postJSON("/api/admin/followups/trigger", { type: "UNCLAIMED_LAB_REPORT", patient_id: patientId });
     });
 
+  const recoverNoShow = (appointmentId: string, patientId: string) =>
+    run(`ns:${appointmentId}`, async () => {
+      await postJSON(`/api/admin/no-shows/${encodeURIComponent(appointmentId)}/recover`, {});
+      ws.setWaPatientId(patientId);
+    });
+
   const reportsByPatient = useMemo(() => {
     const m = new Map<string, LabReportRow[]>();
     for (const r of opd?.unclaimed_reports ?? []) m.set(r.patient_id, [...(m.get(r.patient_id) ?? []), r]);
@@ -68,9 +74,58 @@ export function OpdCommandTab() {
   }
 
   const hms = opd.faults.hms_timeout;
+  const kpis = ws.kpis;
+  const noShows = opd.no_shows ?? [];
   return (
     <div className="space-y-5 p-5">
       {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
+
+      {/* Admin KPI Strip */}
+      <section aria-label="Operational KPIs" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="rounded-2xl border border-[#DDE6E1] bg-white px-4 py-3.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#4B615A]">AI Containment</p>
+          <p className="mt-1 text-2xl font-bold text-[#0D1F1B] tabular-nums">
+            {kpis ? `${kpis.ai_containment_pct}%` : "—"}
+          </p>
+          <p className="mt-0.5 text-xs text-[#4B615A] tabular-nums">
+            {kpis ? `${kpis.contained_calls}/${kpis.total_calls} sessions` : "Loading..."}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#DDE6E1] bg-white px-4 py-3.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#4B615A]">Escalations</p>
+          <p className="mt-1 text-2xl font-bold text-[#0D1F1B] tabular-nums">
+            {kpis ? `${kpis.escalations_active} / ${kpis.escalations_total}` : "—"}
+          </p>
+          <p className="mt-0.5 text-xs text-[#4B615A] tabular-nums">
+            {kpis
+              ? `CRITICAL ${kpis.escalations_by_urgency.CRITICAL} · HIGH ${kpis.escalations_by_urgency.HIGH}`
+              : "Active / Total"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#DDE6E1] bg-white px-4 py-3.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#4B615A]">Slots Recovered</p>
+          <p className="mt-1 text-2xl font-bold text-[#0D1F1B] tabular-nums">
+            {kpis ? kpis.slots_recovered : "—"}
+          </p>
+          <p className="mt-0.5 text-xs text-[#4B615A] tabular-nums">
+            {kpis
+              ? `Waitlist ${kpis.waitlist_recovered} · No-shows ${kpis.no_shows_recovered}`
+              : "Waitlist & no-show"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900">Revenue Protected</p>
+          <p className="mt-1 text-2xl font-bold text-emerald-950 tabular-nums">
+            {kpis ? `₹${kpis.revenue_protected_inr.toLocaleString("en-IN")}` : "—"}
+          </p>
+          <p className="mt-0.5 text-xs text-emerald-800 tabular-nums">
+            {kpis ? `${kpis.no_shows_pending} no-show pending` : "OPD consult recovery"}
+          </p>
+        </div>
+      </section>
 
       <section className={cx("rounded-2xl border p-4", hms ? "border-red-300 bg-red-50" : "border-[#DDE6E1] bg-white")}>
         <div className="flex items-center justify-between gap-4">
@@ -231,6 +286,52 @@ export function OpdCommandTab() {
                   className="h-10 shrink-0 cursor-pointer rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#115E59] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sent ? "Resend Follow-Up" : "Trigger AI Follow-Up"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-[#DDE6E1] bg-white">
+        <div className="flex items-center justify-between border-b border-[#DDE6E1] px-5 py-3.5">
+          <h3 className="text-base font-semibold text-[#0D1F1B]">No-show recovery</h3>
+          <Pill tone={noShows.some((n) => !n.recovery_sent_at) ? "amber" : "green"}>
+            {noShows.filter((n) => !n.recovery_sent_at).length} pending
+          </Pill>
+        </div>
+        <ul className="divide-y divide-[#EEF3F0]">
+          {noShows.length === 0 && (
+            <li className="p-5">
+              <EmptyNote>No missed appointments requiring outreach.</EmptyNote>
+            </li>
+          )}
+          {noShows.map((ns) => {
+            const sent = !!ns.recovery_sent_at;
+            return (
+              <li key={ns.id} className="flex flex-wrap items-center gap-4 px-5 py-3.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[#0D1F1B]">{ns.patient_name}</span>
+                    <Pill tone={sent ? "green" : "amber"}>{sent ? "Recovery sent" : "Pending outreach"}</Pill>
+                    <Pill tone="slate">₹{ns.estimated_fee_inr}</Pill>
+                  </div>
+                  <p className="mt-0.5 text-sm text-[#4B615A] tabular-nums">
+                    {ns.doctor_name} ({ns.department}) · Missed {ns.slot_time.slice(0, 10)} {fmtTime(ns.slot_time)} · {ns.opd_token}
+                  </p>
+                  {ns.recovery_sent_at && (
+                    <p className="mt-1 text-sm font-medium text-emerald-700 tabular-nums">
+                      WhatsApp recovery sent at {fmtTime(ns.recovery_sent_at)}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => recoverNoShow(ns.id, ns.patient_id)}
+                  disabled={busy === `ns:${ns.id}`}
+                  className="h-10 shrink-0 cursor-pointer rounded-xl bg-[#0B2922] px-4 text-sm font-semibold text-white transition-colors duration-200 hover:bg-[#143F35] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {sent ? "Resend Recovery Outreach" : "Send Recovery Outreach"}
                 </button>
               </li>
             );

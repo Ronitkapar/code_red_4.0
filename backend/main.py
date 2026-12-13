@@ -18,6 +18,7 @@ from eval.router import router as eval_router
 from hms.common import HMSError
 from hms.router import router as hms_router
 from rag.router import router as rag_router
+from voice import providers
 from voice.gateway import router as voice_router
 from voice.supervisor import router as supervisor_router
 
@@ -49,7 +50,13 @@ async def hms_error_handler(_: Request, exc: HMSError):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "arogyadesk-backend", "faults": dict(config.faults())}
+    return {
+        "status": "ok",
+        "service": "arogyadesk-backend",
+        "faults": dict(config.faults()),
+        "sarvam_stt_enabled": bool(providers.get_stt().available_stt),
+        "providers": providers.provider_names(),
+    }
 
 
 app.include_router(hms_router)

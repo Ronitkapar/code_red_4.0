@@ -6,7 +6,7 @@ from db import fetch_all, fetch_one, get_conn
 from seed import COUNT_TABLES
 
 EXPECTED_COUNTS = {
-    "doctors": 5, "slots": 13, "patients": 4, "appointments": 2, "waitlist": 1,
+    "doctors": 5, "slots": 14, "patients": 4, "appointments": 3, "waitlist": 1,
     "lab_reports": 3, "billing": 4, "journey_sessions": 1, "whatsapp_messages": 1,
     "escalations": 0, "audit_logs": 0, "kb_entries": 12,
 }

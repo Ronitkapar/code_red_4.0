@@ -10,10 +10,31 @@
       "language": "hinglish",
       "description": "Unregistered caller: Hinglish booking, quick registration, barge-in on the slot list.",
       "utterances": [
-        {"text": "Hello, mujhe kal subah Dr. Sharma ke paas cardiology appointment chahiye.", "hint": "Ask for a slot"},
-        {"text": "Mera naam Ramesh Verma hai, umar 46, Star Health TPA.", "hint": "Register"},
-        {"text": "Actually 9:30 nahi, 11:30 ke baad koi slot hai?", "hint": "Barge-in while the agent lists slots", "barge_in": true},
-        {"text": "Haan, 11:30 book kar do.", "hint": "Confirm"}
+        {
+          "text": "Hello? Haan ji, mujhe na kal subah Dr. Sharma ke paas cardiology ka appointment chahiye tha.",
+          "hint": "Ask for a slot",
+          "emotion": "Polite & rushed",
+          "emotion_tone": "neutral"
+        },
+        {
+          "text": "Achha ji, mera naam Ramesh Verma hai, umar 46 saal, aur insurance mein Star Health TPA hai.",
+          "hint": "Register",
+          "emotion": "Helpful & casual",
+          "emotion_tone": "neutral"
+        },
+        {
+          "text": "Arre rukiye, 9:30 nahi ho payega — 11:30 ke baad koi slot hai kya?",
+          "hint": "Barge-in while the agent lists slots",
+          "barge_in": true,
+          "emotion": "Mid-thought interrupt",
+          "emotion_tone": "amber"
+        },
+        {
+          "text": "Haan, perfect! 11:30 book kar dijiye please.",
+          "hint": "Confirm",
+          "emotion": "Relieved & pleased",
+          "emotion_tone": "green"
+        }
       ]
     },
     {
@@ -24,8 +45,18 @@
       "language": "hinglish",
       "description": "Returning patient: reschedule 10:00 to 16:00, fasting prep (KB-PREP-01), report status, waitlist backfill.",
       "utterances": [
-        {"text": "Hi, mera kal 10 baje ka appointment shift karna hai 4 baje, aur lipid test ke liye fasting zaroori hai kya? Mera report ready hai?", "hint": "Reschedule + prep + report"},
-        {"text": "Mera token kya hai aur kitna wait hai?", "hint": "Queue status"}
+        {
+          "text": "Hi, main Anita bol rahi hoon — mujhe kal 10 baje wala appointment 4 baje shift karna hai, aur haan, lipid test ke liye fasting zaroori hai kya? Mera report ready hai?",
+          "hint": "Reschedule + prep + report",
+          "emotion": "Busy & curious",
+          "emotion_tone": "neutral"
+        },
+        {
+          "text": "Achha, aur mera token number kya hai? Kitna wait lag sakta hai?",
+          "hint": "Queue status",
+          "emotion": "Slightly hurried",
+          "emotion_tone": "neutral"
+        }
       ]
     },
     {
@@ -36,7 +67,12 @@
       "language": "hinglish",
       "description": "Paraphrased red flag: the dual-gate engine escalates to a nurse with a CRITICAL handoff card.",
       "utterances": [
-        {"text": "Doctor se jaldi baat karni hai, mere papa ke seene mein bahut bharipan hai aur paseena aa raha hai.", "hint": "Red flag (paraphrased)"}
+        {
+          "text": "Hello?! Please jaldi doctor se baat karwaiye — mere papa ke seene mein bahut bharipan lag raha hai aur unhe paseena bhi aa raha hai!",
+          "hint": "Red flag (paraphrased)",
+          "emotion": "Panicked & breathless",
+          "emotion_tone": "red"
+        }
       ]
     },
     {
@@ -47,8 +83,18 @@
       "language": "hinglish",
       "description": "Fault recovery: ask for a slot during the HMS timeout, then ask about Dr. Rao's OT delay.",
       "utterances": [
-        {"text": "Dr. Sharma ke saath kal ka slot available hai?", "hint": "Slot check (try with HMS timeout on)"},
-        {"text": "Dr. Rao late hai kya? Mera appointment time pe hoga?", "hint": "Doctor delay"}
+        {
+          "text": "Hello, suniye — Dr. Sharma ke saath kal ka koi slot khali hai kya?",
+          "hint": "Slot check (try with HMS timeout on)",
+          "emotion": "Impatient",
+          "emotion_tone": "neutral"
+        },
+        {
+          "text": "Achha ek baat bataiye — Dr. Rao late chal rahe hain kya? Mera appointment time pe toh hoga na?",
+          "hint": "Doctor delay",
+          "emotion": "Frustrated & worried",
+          "emotion_tone": "amber"
+        }
       ]
     }
   ]

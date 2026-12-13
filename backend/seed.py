@@ -114,6 +114,11 @@ async def _insert_all(conn) -> None:
     await conn.executemany(
         "INSERT INTO slots (id, doctor_id, slot_time, status, appointment_id) VALUES (?,?,?,?,?)", slot_rows
     )
+    # Historical no-show slot + appointment (prior day, keeps tomorrow's open slots unchanged).
+    await conn.execute(
+        "INSERT INTO slots (id, doctor_id, slot_time, status, appointment_id) VALUES (?,?,?,?,?)",
+        ("slot_patel_20261130_1100", "doc_patel", "2026-11-30T11:00", "BOOKED", "appt_priya_noshow_01"),
+    )
 
     await conn.executemany(
         "INSERT INTO appointments (id, patient_id, doctor_id, slot_id, opd_token, status, reason, "
@@ -122,6 +127,12 @@ async def _insert_all(conn) -> None:
             (aid, pid, did, f"slot_{did.removeprefix('doc_')}_{t.replace(':', '')}", tok, reason, prep, T_SEEDED)
             for aid, pid, did, t, tok, reason, prep in APPOINTMENTS
         ],
+    )
+    await conn.execute(
+        "INSERT INTO appointments (id, patient_id, doctor_id, slot_id, opd_token, status, reason, "
+        "prep_instructions, idempotency_key, created_at) VALUES (?,?,?,?,?,'NO_SHOW',?,NULL,NULL,?)",
+        ("appt_priya_noshow_01", "pat_priya", "doc_patel", "slot_patel_20261130_1100",
+         "OPD-O09", "Orthopedics follow-up", T_SEEDED),
     )
     await conn.executemany(
         "INSERT INTO opd_counters (dept_prefix, next_no) VALUES (?,?)", list(OPD_COUNTERS.items())
@@ -145,7 +156,7 @@ async def _insert_all(conn) -> None:
     await conn.execute(
         "INSERT INTO journey_sessions (session_id, patient_id, phone_masked, language_mode, journey_state, "
         "intent_class, active_appointment_id, extracted_entities_json, last_channel, escalation_status, "
-        "low_confidence_streak, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "low_confidence_streak, phi_verified, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             ANITA_SESSION,
             "pat_anita",
@@ -158,6 +169,7 @@ async def _insert_all(conn) -> None:
             "WHATSAPP",
             "NONE",
             0,
+            1,
             T_SEEDED,
         ),
     )
