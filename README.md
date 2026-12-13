@@ -2,6 +2,16 @@
 
 **Voice-first English / Hindi / Hinglish autonomous hospital receptionist & OPD operations console** built for **CodeRed'26 — Track 2, Problem Statement 01 (Cassette Labs)**.
 
+### Try the reception demo
+
+Start both servers with the [quick start](#quick-start), then open [Voice desk](http://localhost:3000/). Both `/` and `/console` open the same workspace. Use fictional data only.
+
+1. Pick **New booking** and select **Play all**. The caller uses recorded lines. **Start call** gives you manual control with a microphone, typed messages or individual lines.
+2. Follow the booking in **Live monitor**. Open **Activity** for the tool calls and **Timing** for the latest response.
+3. Open **WhatsApp** to confirm the visit. Return to **Voice desk** and end the call before changing scenarios.
+
+The [demo walkthrough](docs/DEMO_FLOW.md) covers rescheduling, staff takeover, fault simulation and evaluations. **Reset demo** replaces the shared demo data and ends every active call.
+
 ---
 
 ## Core Capabilities
@@ -9,7 +19,7 @@
 - **Safe-First Dual-Gate Voice OS**: Streaming voice over WebSockets (`/ws/voice/{session_id}`) with `MediaRecorder` → Sarvam STT (`saarika:v2.5`) & TTS (`bulbul:v3`) plus Browser Web Speech fallback toggle, barge-in reconciliation, `<15 ms` Gate 1 red-flag / distress / prompt-injection circuit breaker, fail-closed parallel Gate 2 (`gemini-3.5-flash-lite` + heuristic) write barrier, post-generation `_output_guard`, and DPDP PII masking.
 - **Shared-Phone PHI Guard & Multilingual RAG**: 1-step shared-phone identity verification (`phi_verified` on name/age) before disclosing billing or lab reports, plus Unicode/Devanagari FTS5 + IDF policy retrieval (`threshold = 0.6`) over `backend/data/hospital_kb.json` with Hindi/Hinglish synonym expansion and clean `NO_APPROVED_SOURCE` refusal.
 - **Zero-Amnesia Voice + WhatsApp Continuity**: Single patient-journey state machine (`NEW → VERIFYING → INTAKE → BOOKED → PRE_VISIT → IN_HOSPITAL → FOLLOW_UP | ESCALATED → RESOLVED`) shared across voice calls and the bidirectional WhatsApp Companion (`cancel`, `decline_offer`, `book_followup`, `rebook`, and free-text persistence).
-- **OPD Revenue Shield & Live Supervisor Console**: Real-time `/ws/supervisor` event stream with PII-masked transcripts, tool call traces, filterable **Audit History**, **Resolve & Return to AI** warm handoffs, live **Latency Budget HUD**, atomic slot locking (`BEGIN IMMEDIATE`) for bookings/reschedules/cancellations with automatic waitlist `HELD` backfill, live **Admin KPI Strip** (`₹ Revenue Protected`, containment %), and one-click **No-Show & Lab Follow-Up Recovery**.
+- **Live monitor and OPD operations** use the `/ws/supervisor` event stream for masked transcripts, tool calls, timing, staff handoffs and audit history. The outpatient view shows doctor delays, waitlist offers, missed visits, report follow-ups and estimated revenue protected.
 - **Dual-Mode 55-Scenario Evaluation Suite**: Isolated per-scenario evaluation runner (`backend/eval/`) covering 7 categories (`RB`, `II`, `DC`, `DX`, `RF`, `RP`, `PS`) in both **Deterministic Offline** and **Live Gemini** modes, plus a 5-utterance live Sarvam voice smoke benchmark and saved-report switching in the Evaluation Suite tab.
 
 ---
@@ -17,7 +27,7 @@
 ## Tech Stack
 
 - **Backend**: Python 3.13, FastAPI, WebSockets, SQLite (FTS5 + `BEGIN IMMEDIATE` transactions + append-only audit triggers), `httpx` (Gemini `gemini-3.1-flash-lite` / `gemini-3.5-flash-lite` & Sarvam `saarika:v2.5` / `bulbul:v3` adapters with deterministic/browser fallbacks), `pytest`.
-- **Frontend**: Next.js 15 (`App Router`), React 19, TypeScript, Tailwind CSS v4, `MediaRecorder` + Web Speech API / WebSocket voice client.
+- **Frontend** uses Next.js 15, React 19, TypeScript, CSS, locally bundled Inter, Lucide icons, `MediaRecorder` and browser speech APIs.
 
 ---
 
@@ -44,13 +54,30 @@
 └── frontend/
     └── src/
         ├── app/              # Next.js App Router pages & global styles
-        ├── components/       # 3-pane workspace, Voice, WhatsApp, Supervisor, OPD, Eval UI
-        └── lib/              # Typed API client, MediaRecorder voice client, workspace store
+        ├── desk/             # Views, navigation, shared controls, useCall and useHospital
+        └── lib/              # REST client, API types, speech and WebSocket transport
 ```
 
 ---
 
 ## Quick Start
+
+On Windows with the dependencies already installed, run these commands from the repository root in two PowerShell windows. This example uses port 8010 to leave 8000 available for other services.
+
+```powershell
+# Window 1
+Set-Location backend
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8010
+```
+
+```powershell
+# Window 2
+Set-Location frontend
+$env:NEXT_PUBLIC_API_BASE_URL = "http://127.0.0.1:8010"
+npm.cmd run dev
+```
+
+For a fresh installation use the steps below. The API defaults to port 8000. When changing it, set `NEXT_PUBLIC_API_BASE_URL` before starting Next.js or creating a production build.
 
 ### 1. Backend (`http://localhost:8000`)
 
@@ -66,10 +93,9 @@ cp .env.example .env
 - Without `GEMINI_API_KEY`, the agent runs in deterministic demo mode and Gate 2 uses its local heuristic.
 - Without `SARVAM_API_KEY`, voice uses the browser Web Speech fallback.
 
-Seed the database and start the API server:
+Start the API server. It seeds an empty database automatically.
 
 ```bash
-python3 -m seed
 uvicorn main:app --reload --port 8000
 ```
 
@@ -77,7 +103,7 @@ uvicorn main:app --reload --port 8000
 
 ```bash
 cd frontend
-npm install
+npm ci
 cp .env.example .env.local
 npm run dev
 ```

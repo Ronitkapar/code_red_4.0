@@ -162,7 +162,7 @@ export interface SessionPublic {
 }
 export interface SessionResponse {
   session: SessionPublic;
-  turns: { role: string; text_masked: string; channel: string; created_at: string }[];
+  turns: { role: string; text: string; channel: string; created_at: string }[];
 }
 export interface WaButton {
   id: string;

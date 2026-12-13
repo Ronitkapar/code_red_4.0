@@ -2,7 +2,7 @@
 //
 // Playback: `tts_cue` sentences are spoken with speechSynthesis (boundary events tell us exactly how much
 // was said), `tts_chunk` WAV sentences play through <audio>. When the tab is muted or speech synthesis is
-// missing, a timer plays each cue for its `duration_ms`, so commit/barge-in timing still works silently.
+// missing, a timer completes each cue. Muted demos advance at a faster reading pace.
 //
 // Barge-in: stop playback, then send `barge_in{turn_id, audio_played_ms, text_spoken, text_remaining}`.
 // The server only ever commits a word-aligned prefix of its own reply (text_remaining is never stored).
@@ -94,12 +94,13 @@ export class VoiceCallClient {
     const ws = new WebSocket(`${WS_BASE}/ws/voice/${encodeURIComponent(sessionId)}`);
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       // Caller ID travels in a frame, never in the URL (keeps raw numbers out of access logs).
       this.send({ type: "start", caller_phone: callerPhone, language });
       this.pingTimer = setInterval(() => this.send({ type: "ping" }), 20000);
     };
     ws.onmessage = (ev) => {
-      if (typeof ev.data !== "string") return;
+      if (this.ws !== ws || typeof ev.data !== "string") return;
       let frame: VoiceFrame;
       try {
         frame = JSON.parse(ev.data) as VoiceFrame;
@@ -192,6 +193,30 @@ export class VoiceCallClient {
     this.turn = null;
   }
 
+  dispose(): void {
+    this.close();
+    void this.audioCtx?.close().catch(() => undefined);
+    this.audioCtx = null;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    const turn = this.turn;
+    const cue = turn?.playing;
+    if (!muted || !turn || !cue) return;
+    // Silence the active cue without reporting a caller interruption to the server.
+    const remaining = cue.durationMs - (performance.now() - turn.cueStartedAt);
+    this.stopPlayback();
+    turn.playing = cue;
+    this.timer = setTimeout(() => {
+      turn.playedMs += cue.durationMs;
+      turn.spokenChars = cue.charOffset + cue.text.length;
+      turn.playing = null;
+      turn.nextIdx += 1;
+      this.playNext();
+    }, Math.max(0, Math.min(remaining, 1100)));
+  }
+
   // ------------------------------------------------------------------ frames
   private handle(f: VoiceFrame): void {
     switch (f.type) {
@@ -279,7 +304,10 @@ export class VoiceCallClient {
     // Some browsers never fire `onend` for speech; never let playback hang.
     this.watchdog = setTimeout(done, cue.durationMs * 2.5 + 2000);
 
-    if (this.muted) return this.playTimer(cue, done);
+    if (this.muted) {
+      this.timer = setTimeout(done, Math.min(cue.durationMs, 1600));
+      return;
+    }
     if (cue.audioB64) return this.playAudio(cue, gen, t, done);
     if (speechSynthesisSupported()) return this.playSpeech(cue, gen, t, done);
     this.playTimer(cue, done);
@@ -457,6 +485,7 @@ export interface UtteranceRecorderHandlers {
  * over VoiceCallClient for server-side Sarvam STT.
  */
 export class UtteranceRecorder {
+  private attempt = 0;
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -484,6 +513,7 @@ export class UtteranceRecorder {
       return false;
     }
     this.cancel();
+    const attempt = this.attempt;
     if (this.client.speakingTurn) this.client.interrupt();
 
     let stream: MediaStream;
@@ -496,6 +526,10 @@ export class UtteranceRecorder {
       return false;
     }
 
+    if (attempt !== this.attempt || !this.client.isOpen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     const mime = pickRecorderMime();
     let rec: MediaRecorder;
     try {
@@ -574,6 +608,7 @@ export class UtteranceRecorder {
   }
 
   cancel(): void {
+    this.attempt++;
     this.cancelled = true;
     if (this.recorder && this.recorder.state !== "inactive") {
       try {

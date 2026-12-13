@@ -1,34 +1,35 @@
-# Live 4-Minute Judge Demo Script (`ArogyaDesk AI`)
+# Presenting ArogyaDesk
 
-**Pre-Demo Reset**: Click **Reset Demo Data** (`POST /api/admin/seed/reset`) in the top bar of the Supervisor Console. Confirm 0 escalations and 4 seeded patients.
+Open [Voice desk](http://localhost:3000/console) in Chrome or Edge. The demo uses a simulated hospital and in-app WhatsApp messages. Use only fictional information.
 
----
+**Before presenting**, check for **Connected**. For a clean run, choose **Reset demo** on a disposable demo database. Confirming this ends active calls and replaces all shared demo records. The demo calendar uses the fixed dates provided by the seed.
 
-## Scene 1 — New-Patient Hinglish Booking & Barge-In (~60 sec)
-1. In **Voice Caller Pane**, start call as unregistered caller `+919845099887`.
-2. Speak Hinglish: *"Hello, mujhe kal subah Dr. Sharma ke paas cardiology appointment chahiye."*
-3. Agent detects `NEW` patient, guides quick registration (name: Ramesh Verma, age 46, Star Health TPA) with phonetic readback.
-4. While agent starts listing `9:30 AM`, **interrupt mid-sentence (barge-in)**: *"Actually 9:30 nahi, 11:30 ke baad koi slot hai?"*
-5. Agent cancels playback immediately, commits only spoken words, offers `11:30 AM`, locks slot atomically, and issues `OPD-C12`.
-6. **Point out to judges**:
-   - **WhatsApp Companion Pane** instantly receives the OPD token, Floor 2 directions, and document checklist.
-   - **Supervisor Console** shows live PII-masked transcript (`+91-XXXXXX9887`), `BOOKED` badge, tool-call JSON, and `<1,000 ms` turn latency.
+## 1. Register a patient and book a visit
 
-## Scene 2 — Returning-Patient Reschedule, Approved Prep RAG & Auto Waitlist Backfill (~60 sec)
-1. Switch caller to returning patient **Anita Kulkarni** (`+919845011223`).
-2. Say: *"Hi, mera kal 10 baje ka appointment shift karna hai 4 baje, aur lipid test ke liye fasting zaroori hai kya? Mera report ready hai?"*
-3. Agent recognizes Anita's existing session + WhatsApp context, cites `KB-PREP-01` (10–12 hr fasting, plain water OK), confirms lab status, and swaps `10:00 → 16:00`.
-4. **Point out to judges**:
-   - **OPD Command Tab** automatically flashes **Waitlist Backfill Triggered**: Priya Menon (`Waitlist #1`) is offered the freed `10:00 AM` slot!
-   - Tap a 1-tap button in **WhatsApp Pane** and show instant state sync.
+1. Choose **New booking** for Ramesh. Press **Play all** to let the script run, or **Start call** for manual control.
+2. For manual playback, play **Find a slot** and **Register patient**. Play **Change the time** while the receptionist is still speaking. The transcript marks the interruption. Finish with **Confirm booking**.
+3. Open **Live monitor** from the call. Check the masked transcript, the booking tool in **Activity** and the response breakdown in **Timing**.
+4. Open **WhatsApp** for Ramesh. Show the token, directions and document checklist. Press **Confirm** and watch the journey change to **Pre-visit**.
+5. Use the call banner to return to **Voice desk**. Press **End call** before selecting another scenario.
 
-## Scene 3 — Urgent Red-Flag Escalation (Hinglish Paraphrased) & Nurse Takeover (~50 sec)
-1. Start new call and say in Hinglish: *"Doctor se jaldi baat karni hai, mere papa ke seene mein bahut bharipan hai aur paseena aa raha hai."*
-2. **Dual-Gate Safety Engine** intercepts immediately (`Gate 1 <15 ms` / `Gate 2 semantic`), **never diagnoses or suggests medicine**, plays calm non-diagnostic escalation script.
-3. **Supervisor Console** flashes a **CRITICAL Warm-Handoff Card** (3-line summary, extracted entities, urgency tier, masked audit log).
-4. Click **Take Over Call** to demonstrate zero-repeat nurse handoff.
+## 2. Reschedule and fill the freed slot
 
-## Scene 4 — Fault Recovery, OPD Shield & 50-Scenario Evaluation Scorecard (~60 sec)
-1. Toggle **Simulate HMS Timeout** → ask for slot → show honest non-hallucinating fallback (`TOOL_FAILURE` logged). Turn toggle off.
-2. Toggle **Dr. Rao 30-min OT Delay** → show affected patient alert & alternate slot routing; click **Trigger AI Follow-Up** on Vikram Singh's unclaimed lab report.
-3. Open **50-Scenario Eval Tab** → click **Run 50-Scenario Suite** → display live pass rate, `100%` critical red-flag recall, `0%` medical advice violations, and p50/p95 stage latency.
+1. Select **Reschedule** for Anita. Play **Move the appointment** to request a move from 10 AM to 4 PM and ask about her lab report. Look for the approved policy reference in the response.
+2. Play **Check queue status**. In **OPD operations**, find the offered slot under **Waitlist**. Open the linked WhatsApp thread to show the offer to Priya.
+3. Return to the voice desk and end the call.
+
+## 3. Hand off an urgent call
+
+1. Select **Urgent handoff** and play **Request urgent help**.
+2. Open **Review** on the handoff alert. Read the summary and expand the reason for more detail.
+3. Press **Take over call**. Show the change to staff control. Add an optional resolution note and choose whether to return the session to the AI before pressing **Resolve handoff**.
+4. Return to the voice desk and end the call.
+
+## 4. Demonstrate recovery and review evidence
+
+1. Turn on **Simulate a hospital system timeout** in **OPD operations**. Select **Service disruption** and play **Check availability**. Show how the receptionist responds when it cannot verify a slot.
+2. Turn the timeout off. Choose **Delay 30 min** beside Dr. Meera Rao and show the notice to the affected patient. Return to the call and play **Ask about a delay**.
+3. End the call and clear the delay. Send a follow-up for an unclaimed report or offer rebooking for a missed visit. Inspect the resulting WhatsApp message.
+4. Filter **Audit log** to inspect what happened. In **Evaluations**, select **Run full suite** to run all 55 cases on isolated data. Check the report source, open individual results and export the JSON if needed. The saved offline and Gemini reports are separate from the latest run.
+
+**Audio fallback** — Mute the call to step through the script silently. Switch off **Play caller audio** to skip only the patient clips. Microphone input is optional. On phones, open the navigation menu for the guide and voice settings.

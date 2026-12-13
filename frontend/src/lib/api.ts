@@ -33,7 +33,7 @@ export async function getJSON<T>(path: string, params?: Record<string, string | 
   const url = new URL(API_BASE + path);
   for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
   try {
-    return await parse<T>(await fetch(url, { cache: "no-store" }));
+    return await parse<T>(await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }));
   } catch (e) {
     throw asApiError(e);
   }
